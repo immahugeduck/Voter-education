@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { HelpCircle, Send, Landmark, HelpCircle as AskIcon, Sparkles, RefreshCw, Loader2 } from "lucide-react";
+import { Send, Landmark, HelpCircle as AskIcon, Sparkles, Loader2 } from "lucide-react";
 import { ChatMessage } from "../types";
 
 export default function StandaloneChat() {
@@ -7,8 +7,9 @@ export default function StandaloneChat() {
     {
       id: "initial",
       role: "assistant",
-      content: "Welcome to CapitolExpert AI. I am your fully unbiased senior policy researcher. I search real legislative data in real-time. \n\nAsk me anything about pending acts, voting alignments, or constitutional procedure. Try some examples below!",
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      content:
+        "Welcome to the Sentinel AI Policy Desk. I am your non-partisan senior congressional researcher.\n\nAsk me anything about pending acts, roll-call voting alignments, Liberty & Prosperity Index scorecards, or constitutional procedure. Try any of the research prompts on the right!",
+      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     }
   ]);
   const [inputValue, setInputValue] = useState("");
@@ -26,7 +27,7 @@ export default function StandaloneChat() {
       id: Math.random().toString(),
       role: "user",
       content: msgText,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     };
 
     setMessages((prev) => [...prev, userMsg]);
@@ -49,7 +50,7 @@ export default function StandaloneChat() {
         id: Math.random().toString(),
         role: "assistant",
         content: data.response,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
       };
       setMessages((prev) => [...prev, aiMsg]);
     } catch (err: any) {
@@ -59,8 +60,9 @@ export default function StandaloneChat() {
         {
           id: Math.random().toString(),
           role: "assistant",
-          content: "I ran into a server communication glitch. Please confirm your API Key secrets setup inside the settings panel.",
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          content:
+            "I encountered a temporary communication issue reaching the research desk. Please try your question again in a moment.",
+          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
         }
       ]);
     } finally {
@@ -79,19 +81,26 @@ export default function StandaloneChat() {
 
   return (
     <div className="space-y-6">
-      {/* Upper header banner */}
-      <div>
-        <h2 className="text-xl font-display font-black text-stone-100 flex items-center gap-2">
-          <AskIcon className="h-5 w-5 text-blue-600" />
-          CapitolExpert AI Policy Desk
-        </h2>
-        <p className="text-xs text-stone-400">Neutral, grounded analysis of the 119th United States Congress regulations</p>
+      {/* Editorial Desk Header */}
+      <div className="border-b-2 border-[#1A1A1A] pb-3 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+        <div>
+          <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-stone-600 block mb-1">
+            CONGRESSIONAL RESEARCH BUREAU • DIRECT INQUIRY DESK
+          </span>
+          <h2 className="text-2xl font-display font-black text-[#1A1A1A] flex items-center gap-2">
+            <AskIcon className="h-6 w-6 text-amber-700" />
+            Sentinel AI Policy Analyst
+          </h2>
+        </div>
+        <p className="text-xs font-serif italic text-stone-600">
+          Non-partisan, search-grounded analysis of 119th U.S. Congress legislation &amp; scorecards
+        </p>
       </div>
 
       {/* Main double column: Chat box & Quick help reference */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-stretch">
         {/* Chat window (Left 3 cols) */}
-        <div className="lg:col-span-3 bg-[#F9F8F6] rounded-none border border-stone-200 p-5 flex flex-col h-[560px] justify-between shadow-sm">
+        <div className="lg:col-span-3 bg-[#FAF7F0] rounded-none border-2 border-[#1A1A1A] p-5 flex flex-col h-[560px] justify-between shadow-sm">
           {/* Messages scroll box */}
           <div className="flex-1 overflow-y-auto pr-1 space-y-4 max-h-[460px] scrollbar-thin">
             {messages.map((m) => (
@@ -102,21 +111,21 @@ export default function StandaloneChat() {
                 }`}
               >
                 <div
-                  className={`p-3.5 rounded-none text-xs leading-relaxed whitespace-pre-line ${
+                  className={`p-4 rounded-none text-xs leading-relaxed whitespace-pre-line ${
                     m.role === "user"
-                      ? "bg-blue-600 text-white font-medium shadow-sm"
-                      : "bg-stone-50 text-stone-900 border border-stone-100"
+                      ? "bg-[#1A1A1A] text-[#FBF9F5] font-medium shadow-xs"
+                      : "bg-white text-stone-900 border border-stone-300"
                   }`}
                 >
                   {m.content}
                 </div>
-                <span className="text-[9px] font-mono text-stone-400 mt-1.5 px-1">{m.timestamp}</span>
+                <span className="text-[9px] font-mono text-stone-500 mt-1.5 px-1">{m.timestamp}</span>
               </div>
             ))}
             {loading && (
-              <div className="flex items-center space-x-2 text-stone-500 text-xs pl-2 animate-pulse">
-                <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-                <span className="font-mono">Synthesizing multi-partisan opinions...</span>
+              <div className="flex items-center space-x-2 text-stone-700 text-xs pl-2 animate-pulse">
+                <Loader2 className="h-4 w-4 animate-spin text-amber-700" />
+                <span className="font-mono">Cross-referencing congressional records &amp; scorecards...</span>
               </div>
             )}
             <div ref={messagesEndRef} />
@@ -128,35 +137,36 @@ export default function StandaloneChat() {
               e.preventDefault();
               handleSend(inputValue);
             }}
-            className="flex items-center gap-2 mt-4 pt-3 border-t border-stone-150"
+            className="flex items-center gap-2 mt-4 pt-3 border-t border-stone-300"
           >
             <input
               type="text"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
-              placeholder="Ask CapitolExpert AI about any bill, procedure or voting record..."
+              placeholder="Ask Sentinel AI about any bill, representative grade, or roll-call vote..."
               disabled={loading}
-              className="flex-1 bg-stone-50 hover:bg-stone-100/50 focus:bg-[#F9F8F6] border border-stone-300 focus:border-blue-500 focus:outline-none rounded-none px-4 py-2.5 text-xs text-stone-900 transition-all"
+              className="flex-1 bg-white focus:bg-[#FBF9F5] border border-stone-400 focus:border-[#1A1A1A] focus:outline-none rounded-none px-4 py-2.5 text-xs text-stone-900 font-sans transition-all"
             />
             <button
               type="submit"
               id="standalone-chat-submit"
               disabled={loading || !inputValue.trim()}
-              className="p-3 bg-blue-600 hover:bg-blue-700 disabled:bg-stone-100 disabled:text-stone-400 text-white rounded-full transition-all cursor-pointer shadow-sm"
+              className="px-4 py-2.5 bg-[#1A1A1A] hover:bg-stone-800 disabled:bg-stone-200 disabled:text-stone-400 text-[#FBF9F5] rounded-none transition-all cursor-pointer font-mono text-xs font-bold uppercase tracking-wider flex items-center gap-1.5"
             >
-              <Send className="h-4 w-4" />
+              <span>Ask</span>
+              <Send className="h-3.5 w-3.5" />
             </button>
           </form>
         </div>
 
         {/* Suggested Prompts sidebar (Right 1 col) */}
-        <div className="bg-stone-900 text-white rounded-none p-5 flex flex-col justify-between shadow-lg">
+        <div className="bg-[#1A1A1A] text-[#FBF9F5] rounded-none p-5 flex flex-col justify-between shadow-sm border-2 border-[#1A1A1A]">
           <div className="space-y-4">
-            <h3 className="text-xs font-mono font-bold tracking-widest text-blue-400 uppercase flex items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5" /> Prompt Catalogs
+            <h3 className="text-xs font-mono font-bold tracking-widest text-amber-400 uppercase flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5" /> Research Dispatches
             </h3>
-            <p className="text-xs text-stone-400 leading-relaxed">
-              Tap any pre-compiled inquiry card to run deep cross-referenced lookups instantly:
+            <p className="text-xs text-stone-300 leading-relaxed font-serif">
+              Select any pre-compiled inquiry below to run an immediate cross-referenced lookup:
             </p>
 
             <div className="space-y-2.5">
@@ -165,7 +175,7 @@ export default function StandaloneChat() {
                   key={idx}
                   onClick={() => handleSend(prompt)}
                   disabled={loading}
-                  className="w-full text-left p-3 rounded-none bg-stone-800/80 hover:bg-stone-805 border border-stone-800 hover:border-blue-500/30 text-xs text-stone-300 line-clamp-2 hover:text-white transition-all duration-200 cursor-pointer"
+                  className="w-full text-left p-3 rounded-none bg-stone-900 hover:bg-stone-800 border border-stone-700 hover:border-amber-400/50 text-xs text-stone-200 line-clamp-2 hover:text-white transition-all duration-200 cursor-pointer"
                 >
                   {prompt}
                 </button>
@@ -175,8 +185,8 @@ export default function StandaloneChat() {
 
           <div className="border-t border-stone-800 pt-4 mt-4">
             <div className="flex gap-2 items-center text-[10px] text-stone-400 font-mono">
-              <Landmark className="h-3.5 w-3.5 text-blue-400" />
-              <span>STRICT MULTI-SOURCE INTEGRITY</span>
+              <Landmark className="h-3.5 w-3.5 text-amber-400" />
+              <span>NON-PARTISAN LEGISLATIVE ARCHIVE</span>
             </div>
           </div>
         </div>

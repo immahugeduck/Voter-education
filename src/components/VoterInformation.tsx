@@ -89,7 +89,7 @@ export default function VoterInformation({ selectedLocalState, onStateChange }: 
           </div>
           
           <div className="bg-stone-50 p-4 rounded-none border border-stone-200 flex-shrink-0 w-full md:w-80 space-y-3">
-            <label htmlFor="local-state-select-voter-info" className="text-[11px] font-mono text-stone-505 font-bold uppercase tracking-wider block">
+            <label htmlFor="local-state-select-voter-info" className="text-[11px] font-mono text-stone-500 font-bold uppercase tracking-wider block">
               Active Focus State:
             </label>
             <select
@@ -105,7 +105,7 @@ export default function VoterInformation({ selectedLocalState, onStateChange }: 
               ))}
             </select>
             <p className="text-[10px] text-stone-500 italic">
-              Focusing on: <strong className="text-stone-750">{STATE_NAMES[selectedLocalState] || selectedLocalState}</strong>
+              Focusing on: <strong className="text-stone-800">{STATE_NAMES[selectedLocalState] || selectedLocalState}</strong>
             </p>
           </div>
         </div>
@@ -155,6 +155,37 @@ export default function VoterInformation({ selectedLocalState, onStateChange }: 
 
         {voterInfo && (
           <div className="p-6 space-y-8">
+            {/* Off-cycle election notice with verified civic divisions */}
+            {voterInfo.noActiveElection && (
+              <div className="space-y-4">
+                <div className="p-4 bg-amber-50 border border-amber-200 text-amber-950 text-sm flex items-start gap-3">
+                  <ShieldCheck className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-bold">No Active Election Published Right Now</div>
+                    <p className="text-xs text-amber-900 mt-1">{voterInfo.message}</p>
+                    {voterInfo.normalizedInput && (
+                      <p className="text-xs font-mono text-stone-700 mt-2">
+                        Verified Address: {[voterInfo.normalizedInput.line1, voterInfo.normalizedInput.city, voterInfo.normalizedInput.state, voterInfo.normalizedInput.zip].filter(Boolean).join(", ")}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                {voterInfo.divisions && Object.keys(voterInfo.divisions).length > 0 && (
+                  <div>
+                    <h3 className="text-base font-bold text-stone-900 mb-3">Your Verified Civic Divisions</h3>
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      {Object.entries(voterInfo.divisions).map(([ocdId, div]: [string, any]) => (
+                        <div key={ocdId} className="p-3 bg-stone-50 border border-stone-200 text-xs">
+                          <div className="font-bold text-stone-900">{div?.name || ocdId}</div>
+                          <div className="font-mono text-[10px] text-stone-500 mt-0.5 truncate">{ocdId}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Election Details */}
             {voterInfo.election && (
               <div>

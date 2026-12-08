@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { RollCallVote, LegislativeSession, UpcomingVoteAlert, LegislatorScorecard, ChatMessage } from "../types";
 import FirebaseBaselineBackupCard from "./FirebaseBaselineBackupCard";
+import { getFirebaseBaseline, saveFirebaseBaseline, getLastPulledLocalSnapshot, saveLastPulledLocalSnapshot } from "../services/firebaseBackupService";
 
 interface RollCallVotesViewProps {
   votes: RollCallVote[];
@@ -61,6 +62,7 @@ export default function RollCallVotesView({
   const [selectedLegId, setSelectedLegId] = useState<string>("leg-1"); // Defaults to Warren
   const [isLoadingAlerts, setIsLoadingAlerts] = useState<boolean>(true);
   const [userNotifications, setUserNotifications] = useState<Record<string, boolean>>({});
+  const [sessionNotifications, setSessionNotifications] = useState<Record<string, boolean>>({});
 
   // AI chat drawer states
   const [isChatOpen, setIsChatOpen] = useState<boolean>(false);
@@ -75,26 +77,53 @@ export default function RollCallVotesView({
     async function fetchAlertsAndLegs() {
       try {
         setIsLoadingAlerts(true);
-        // Load Alerts
-        const resAlerts = await fetch("/api/legislation/alerts");
-        const alertsJson = await resAlerts.json();
-        setAlerts(alertsJson.data || []);
+        // Load Alerts with fallback to most recently pulled API snapshot
+        try {
+          const resAlerts = await fetch("/api/legislation/alerts");
+          if (resAlerts.ok) {
+            const alertsJson = await resAlerts.json();
+            const isStatic = alertsJson?.source === "cache" || alertsJson?.source === "fallback";
+            if (isStatic) {
+              const fbAlerts = await getFirebaseBaseline<UpcomingVoteAlert>("alerts");
+              if (fbAlerts && fbAlerts.length > 0) {
+                setAlerts(fbAlerts);
+              } else if (alertsJson.data) {
+                setAlerts(alertsJson.data);
+              }
+            } else if (alertsJson?.data?.length > 0) {
+              setAlerts(alertsJson.data);
+              saveFirebaseBaseline("alerts", alertsJson.data, alertsJson.source || "client_sync");
+            }
+          } else {
+            const fbAlerts = await getFirebaseBaseline<UpcomingVoteAlert>("alerts");
+            if (fbAlerts && fbAlerts.length > 0) setAlerts(fbAlerts);
+          }
+        } catch {
+          const fbAlerts = await getFirebaseBaseline<UpcomingVoteAlert>("alerts");
+          if (fbAlerts && fbAlerts.length > 0) setAlerts(fbAlerts);
+        }
 
-        // Load Legislators
+        // Load Legislators with local snapshot fallback
         const resLegs = await fetch("/api/legislation/legislators");
         if (resLegs.ok) {
           const legsJson = await resLegs.json();
-          setLegislators(legsJson.data || []);
+          if (legsJson?.data?.length > 0) {
+            setLegislators(legsJson.data);
+            saveLastPulledLocalSnapshot("legislators", legsJson.data);
 
-          if (legsJson.data && legsJson.data.length > 0) {
             const hasDefault = legsJson.data.some((l: any) => l.id === "leg-1");
             if (!hasDefault) {
               setSelectedLegId(legsJson.data[0].id);
             }
           }
+        } else {
+          const cachedLegs = getLastPulledLocalSnapshot<LegislatorScorecard[]>("legislators");
+          if (cachedLegs && cachedLegs.length > 0) setLegislators(cachedLegs);
         }
       } catch (err) {
         console.warn("Alerts & legislators notice in unified view:", err);
+        const cachedLegs = getLastPulledLocalSnapshot<LegislatorScorecard[]>("legislators");
+        if (cachedLegs && cachedLegs.length > 0) setLegislators(cachedLegs);
       } finally {
         setIsLoadingAlerts(false);
       }
@@ -106,6 +135,17 @@ export default function RollCallVotesView({
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, isAiTyping]);
+
+  useEffect(() => {
+    if (!isChatOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsChatOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isChatOpen]);
 
   const selectedLeg = legislators.find((l) => l.id === selectedLegId);
 
@@ -309,50 +349,64 @@ export default function RollCallVotesView({
 
       {/* 2. Primary Tabs Selector & Control Panel */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-stone-200 pb-3">
-        <div className="flex flex-wrap bg-stone-100 p-1.5 rounded-none border border-stone-200/60 shadow-xs gap-1.5 self-start">
+        <div
+          role="tablist"
+          aria-label="Congressional floor activity sections"
+          className="flex flex-wrap bg-stone-100 p-1.5 rounded-none border border-stone-200/60 shadow-xs gap-1.5 self-start"
+        >
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === "upcoming-votes"}
             onClick={() => setActiveSubTab("upcoming-votes")}
-            className={`px-4 py-2 text-xs font-bold rounded-none transition-all flex items-center gap-2 cursor-pointer ${
+            className={`px-3 sm:px-4 py-2 text-xs font-bold rounded-none transition-all flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
               activeSubTab === "upcoming-votes"
-                ? "bg-stone-900 text-amber-500 shadow-sm"
-                : "text-stone-600 hover:text-stone-900 hover:bg-stone-200/50"
+                ? "bg-stone-900 text-amber-400 shadow-sm"
+                : "text-stone-700 hover:text-stone-900 hover:bg-stone-200/50"
             }`}
           >
-            <Bell className="h-3.5 w-3.5" />
-            Upcoming Votes & Predictor
+            <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+            Upcoming Votes &amp; Predictor
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === "upcoming-debates"}
             onClick={() => setActiveSubTab("upcoming-debates")}
-            className={`px-4 py-2 text-xs font-bold rounded-none transition-all flex items-center gap-2 cursor-pointer ${
+            className={`px-3 sm:px-4 py-2 text-xs font-bold rounded-none transition-all flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
               activeSubTab === "upcoming-debates"
-                ? "bg-stone-900 text-amber-500 shadow-sm"
-                : "text-stone-600 hover:text-stone-900 hover:bg-stone-200/50"
+                ? "bg-stone-900 text-amber-400 shadow-sm"
+                : "text-stone-700 hover:text-stone-900 hover:bg-stone-200/50"
             }`}
           >
-            <CalendarDays className="h-3.5 w-3.5" />
-            Upcoming Debates & Hearings
+            <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
+            Upcoming Debates &amp; Hearings
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeSubTab === "completed-votes"}
             onClick={() => setActiveSubTab("completed-votes")}
-            className={`px-4 py-2 text-xs font-bold rounded-none transition-all flex items-center gap-2 cursor-pointer ${
+            className={`px-3 sm:px-4 py-2 text-xs font-bold rounded-none transition-all flex items-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
               activeSubTab === "completed-votes"
-                ? "bg-stone-900 text-amber-500 shadow-sm"
-                : "text-stone-600 hover:text-stone-900 hover:bg-stone-200/50"
+                ? "bg-stone-900 text-amber-400 shadow-sm"
+                : "text-stone-700 hover:text-stone-900 hover:bg-stone-200/50"
             }`}
           >
-            <BarChart3 className="h-3.5 w-3.5" />
+            <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
             Completed Roll Calls
           </button>
         </div>
 
         <button
+          type="button"
           onClick={handleRefreshActiveTab}
           disabled={isTabLoading}
-          className="px-3.5 py-1.5 bg-[#F9F8F6] border border-stone-200 hover:border-stone-350 disabled:opacity-50 text-stone-700 rounded-none text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
+          className="self-start sm:self-auto px-3.5 py-1.5 bg-[#F9F8F6] border border-stone-300 hover:border-stone-600 disabled:opacity-50 text-stone-800 rounded-none text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
         >
-          <RefreshCw className={`h-3 w-3 text-stone-500 ${isTabLoading ? "animate-spin" : ""}`} />
+          <RefreshCw className={`h-3 w-3 text-stone-600 ${isTabLoading ? "animate-spin" : ""}`} aria-hidden="true" />
           {isTabLoading ? "Syncing..." : "Refresh Feed"}
         </button>
       </div>
@@ -395,7 +449,7 @@ export default function RollCallVotesView({
                             <span className="px-2.5 py-0.5 text-xs font-mono font-bold bg-stone-200 text-stone-800 rounded">
                               {alert.billId}
                             </span>
-                            <span className="text-[11px] font-mono text-stone-550 font-bold uppercase tracking-wider text-stone-500">
+                            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-stone-500">
                               Scheduled: {alert.scheduledTime}
                             </span>
                           </div>
@@ -552,7 +606,7 @@ export default function RollCallVotesView({
 
                 {/* Profile Focus details */}
                 {selectedLeg && (
-                  <div className="p-4 bg-stone-50 border border-stone-150 rounded-none space-y-3">
+                  <div className="p-4 bg-stone-50 border border-stone-200 rounded-none space-y-3">
                     <h4 className="text-[10px] font-mono font-bold text-stone-400 uppercase tracking-widest">
                       Active Focus Profile
                     </h4>
@@ -562,6 +616,12 @@ export default function RollCallVotesView({
                           src={selectedLeg.imageUrl} 
                           alt={selectedLeg.name} 
                           referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.src = `data:image/svg+xml;utf8,${encodeURIComponent(
+                              `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><rect width="80" height="80" fill="#E7E5E4"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#44403C" font-family="Georgia, serif" font-size="30" font-weight="bold">${(selectedLeg.name.replace(/^(Sen\.|Rep\.)\s*/i, "").charAt(0) || "C").toUpperCase()}</text></svg>`
+                            )}`;
+                          }}
                           className="h-10 w-10 rounded-full object-cover border border-stone-200 bg-[#F9F8F6]"
                         />
                       )}
@@ -597,7 +657,7 @@ export default function RollCallVotesView({
                     return (
                       <div
                         key={idx}
-                        className="bg-stone-900 border border-stone-800 hover:border-stone-750 p-5 rounded-none transition-all shadow-sm"
+                        className="bg-stone-900 border border-stone-800 hover:border-stone-700 p-5 rounded-none transition-all shadow-sm"
                         id={`session-card-${idx}`}
                       >
                         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
@@ -616,12 +676,12 @@ export default function RollCallVotesView({
                                 {session.chamber.toUpperCase()}
                               </span>
 
-                              <span className="text-[10px] font-mono bg-stone-850 text-stone-350 px-2.5 py-0.5 rounded border border-stone-800 flex items-center gap-1">
+                              <span className="text-[10px] font-mono bg-stone-800 text-stone-300 px-2.5 py-0.5 rounded border border-stone-700 flex items-center gap-1">
                                 <Clock className="h-3 w-3" />
                                 {session.time}
                               </span>
 
-                              <span className="text-[10px] font-mono bg-stone-850 text-stone-350 px-2.5 py-0.5 rounded border border-stone-800">
+                              <span className="text-[10px] font-mono bg-stone-800 text-stone-300 px-2.5 py-0.5 rounded border border-stone-700">
                                 {session.status}
                               </span>
 
@@ -644,7 +704,7 @@ export default function RollCallVotesView({
                           </div>
 
                           {/* Right action block */}
-                          <div className="flex items-center md:items-end justify-between md:flex-col gap-2.5 border-t md:border-t-0 border-stone-850 pt-3 md:pt-0">
+                          <div className="flex items-center md:items-end justify-between md:flex-col gap-2.5 border-t md:border-t-0 border-stone-800 pt-3 md:pt-0">
                             <div className="text-left md:text-right">
                               <div className="text-[10px] font-mono text-stone-500 uppercase">Debated date</div>
                               <div className="text-sm font-bold text-stone-300 mt-0.5">{session.date}</div>
@@ -660,11 +720,24 @@ export default function RollCallVotesView({
                               </button>
 
                               <button
-                                onClick={() => alert(`Alert requested for: ${session.topic}. CapitolTrack will ping you when live feeds start.`)}
-                                className="p-1.5 px-3 bg-stone-800/80 border border-stone-750 hover:bg-stone-700/80 hover:text-amber-400 text-stone-450 text-xs font-semibold rounded-none transition-all flex items-center gap-1.5 cursor-pointer"
+                                onClick={() =>
+                                  setSessionNotifications((prev) => ({
+                                    ...prev,
+                                    [`${session.chamber}-${session.date}-${idx}`]: !prev[`${session.chamber}-${session.date}-${idx}`]
+                                  }))
+                                }
+                                className={`p-1.5 px-3 border text-xs font-semibold rounded-none transition-all flex items-center gap-1.5 cursor-pointer ${
+                                  sessionNotifications[`${session.chamber}-${session.date}-${idx}`]
+                                    ? "bg-emerald-600 border-emerald-500 text-white"
+                                    : "bg-stone-800/80 border-stone-700 hover:bg-stone-700/80 hover:text-amber-400 text-stone-300"
+                                }`}
                               >
                                 <Bell className="h-3.5 w-3.5" />
-                                <span>Watch live notify</span>
+                                <span>
+                                  {sessionNotifications[`${session.chamber}-${session.date}-${idx}`]
+                                    ? "Alert Armed"
+                                    : "Watch live notify"}
+                                </span>
                               </button>
                             </div>
                           </div>
@@ -732,7 +805,7 @@ export default function RollCallVotesView({
                               {vote.billTitle}
                             </h3>
                             <div className="text-[11px] text-stone-400 font-mono mt-1 uppercase">
-                              Chamber: <span className="font-semibold text-stone-700">{vote.votedChamber}</span> | Voted On: <span className="font-semibold text-stone-705">{vote.date}</span>
+                              Chamber: <span className="font-semibold text-stone-700">{vote.votedChamber}</span> | Voted On: <span className="font-semibold text-stone-700">{vote.date}</span>
                             </div>
                           </div>
 
@@ -759,7 +832,7 @@ export default function RollCallVotesView({
                             <Info className="h-4 w-4 text-blue-500 mt-0.5 flex-shrink-0" />
                             <div>
                               <h4 className="text-[10px] font-mono font-bold text-stone-500 uppercase tracking-wide">Party Alignment</h4>
-                              <p className="text-xs text-stone-750 leading-relaxed mt-0.5 font-medium">
+                              <p className="text-xs text-stone-700 leading-relaxed mt-0.5 font-medium">
                                 {vote.partyBreakdown}
                               </p>
                             </div>
@@ -810,6 +883,9 @@ export default function RollCallVotesView({
 
             {/* Chat Drawer Sidebar */}
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="ai-drawer-title"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
@@ -817,13 +893,13 @@ export default function RollCallVotesView({
               className="fixed top-0 right-0 h-full w-full sm:w-[500px] bg-stone-950 text-stone-100 shadow-2xl z-50 flex flex-col border-l border-stone-800"
             >
               {/* Drawer Top Header Banner */}
-              <div className="p-4.5 border-b border-stone-800 flex items-center justify-between bg-stone-900/90">
+              <div className="p-4 border-b border-stone-800 flex items-center justify-between bg-stone-900/90">
                 <div className="flex items-center gap-2.5">
                   <div className="p-2 bg-amber-500/10 text-amber-500 rounded-none border border-amber-500/20">
-                    <Sparkles className="h-4.5 w-4.5 animate-pulse" />
+                    <Sparkles className="h-4 w-4 animate-pulse" aria-hidden="true" />
                   </div>
                   <div>
-                    <h3 className="font-display font-black text-sm text-stone-100 flex items-center gap-1.5">
+                    <h3 id="ai-drawer-title" className="font-display font-black text-sm text-stone-100 flex items-center gap-1.5">
                       CapitolExpert AI Assistant
                     </h3>
                     <p className="text-[10px] font-mono text-stone-400 uppercase tracking-wide">
@@ -833,10 +909,12 @@ export default function RollCallVotesView({
                 </div>
 
                 <button
+                  type="button"
+                  aria-label="Close AI assistant drawer"
                   onClick={() => setIsChatOpen(false)}
-                  className="p-1.5 hover:bg-stone-800 rounded-none text-stone-400 hover:text-white transition cursor-pointer"
+                  className="p-1.5 hover:bg-stone-800 rounded-none text-stone-300 hover:text-white transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
                 >
-                  <X className="h-5 w-5" />
+                  <X className="h-5 w-5" aria-hidden="true" />
                 </button>
               </div>
 
@@ -884,8 +962,8 @@ export default function RollCallVotesView({
                 })}
 
                 {isAiTyping && (
-                  <div className="flex items-center space-x-2 text-stone-455 text-xs pl-1 animate-pulse">
-                    <Loader2 className="h-4 w-4 animate-spin text-amber-500" />
+                  <div className="flex items-center space-x-2 text-stone-400 text-xs pl-1 animate-pulse">
+                    <Loader2 className="h-4 w-4 animate-spin text-amber-500" aria-hidden="true" />
                     <span className="font-mono text-stone-400">Searching recent committee schedules and transcripts...</span>
                   </div>
                 )}
@@ -893,17 +971,18 @@ export default function RollCallVotesView({
               </div>
 
               {/* Precompiled Interactive Prompt Tags */}
-              <div className="p-4 border-t border-stone-850/80 bg-stone-900/10 space-y-1.5 flex-shrink-0">
+              <div className="p-4 border-t border-stone-800 bg-stone-900/10 space-y-1.5 flex-shrink-0">
                 <span className="text-[9px] font-mono text-stone-400 uppercase tracking-widest block font-bold">
                   Recommended Inquiries:
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {getSampleInquiries().map((prompt, idx) => (
                     <button
+                      type="button"
                       key={idx}
                       onClick={() => handleSendChatMessage(prompt)}
                       disabled={isAiTyping}
-                      className="text-[10px] text-left p-2 rounded-none bg-stone-900 hover:bg-stone-850 border border-stone-800 hover:border-amber-500/30 text-stone-300 transition-colors cursor-pointer leading-tight max-w-full"
+                      className="text-[10px] text-left p-2 rounded-none bg-stone-900 hover:bg-stone-800 border border-stone-800 hover:border-amber-500/40 text-stone-300 transition-colors cursor-pointer leading-tight max-w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
                     >
                       {prompt}
                     </button>

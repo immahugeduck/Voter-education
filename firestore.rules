@@ -1,14 +1,14 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default-deny all documents
+    // 1. Default-deny safety net
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // Helper functions
+    // 2. Global hardened identity & path primitives
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null && request.auth.token.email_verified == true;
     }
 
     function isOwner(userId) {
@@ -23,7 +23,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function incoming() {
@@ -34,64 +34,130 @@ service cloud.firestore {
       return resource.data;
     }
 
-    // Validation blueprints
+    // 3. Entity Validation Blueprints (strict key allowlists, types, and size bounds)
     function isValidUser(data) {
-      return data.uid is string && data.uid == request.auth.uid &&
-             data.email is string && data.email.size() <= 256;
+      return data.keys().hasAll(['uid', 'email']) &&
+             data.keys().hasOnly(['uid', 'email', 'displayName', 'address', 'state', 'createdAt', 'updatedAt']) &&
+             data.uid is string && data.uid == request.auth.uid && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.email is string && data.email.size() <= 256 && data.email == request.auth.token.email &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 256)) &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 512)) &&
+             (!('state' in data) || (data.state is string && data.state.size() <= 10)) &&
+             (!('createdAt' in data) || data.createdAt is timestamp) &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidVote(data) {
-      return data.userId is string && data.userId == request.auth.uid &&
-             data.billId is string && data.billId.size() <= 128 &&
-             data.vote is string && (data.vote == 'yea' || data.vote == 'nay');
+      return data.keys().hasAll(['userId', 'billId', 'vote', 'timestamp']) &&
+             data.keys().hasOnly(['userId', 'billId', 'vote', 'timestamp']) &&
+             data.userId is string && data.userId == request.auth.uid && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.billId is string && data.billId.size() >= 1 && data.billId.size() <= 128 &&
+             data.vote is string && (data.vote == 'yea' || data.vote == 'nay') &&
+             data.timestamp is timestamp && data.timestamp == request.time;
     }
 
     function isValidBaselineData(data) {
-      return data.dataType is string && (
-               data.dataType == 'bills' ||
-               data.dataType == 'votes' ||
-               data.dataType == 'accomplishments' ||
-               data.dataType == 'sessions' ||
-               data.dataType == 'alerts'
-             ) &&
-             data.backupDate is string && data.backupDate.size() <= 32 &&
-             data.itemsCount is number && data.itemsCount >= 0;
+      return data.keys().hasAll(['dataType', 'backupDate', 'updatedAt', 'itemsCount', 'source', 'data']) &&
+             data.keys().hasOnly(['dataType', 'backupDate', 'updatedAt', 'itemsCount', 'source', 'data']) &&
+             data.dataType is string && data.dataType in ['bills', 'votes', 'accomplishments', 'sessions', 'alerts'] &&
+             data.backupDate is string && data.backupDate.size() >= 8 && data.backupDate.size() <= 32 &&
+             data.updatedAt is string && data.updatedAt.size() >= 8 && data.updatedAt.size() <= 64 &&
+             data.itemsCount is number && data.itemsCount >= 0 && data.itemsCount <= 50 &&
+             data.source is string && data.source.size() >= 1 && data.source.size() <= 128 &&
+             data.data is list && data.data.size() <= 50 && (data.data.size() == 0 || data.data[0] is map);
     }
 
     function isValidDailyBackup(data) {
-      return data.backupId is string && data.backupId.size() <= 64 &&
-             data.backupDate is string && data.backupDate.size() <= 32 &&
-             data.billsCount is number && data.billsCount >= 0 &&
-             data.votesCount is number && data.votesCount >= 0;
+      return data.keys().hasAll(['backupId', 'backupDate', 'createdAt', 'triggeredBy', 'billsCount', 'votesCount', 'status']) &&
+             data.keys().hasOnly(['backupId', 'backupDate', 'createdAt', 'triggeredBy', 'billsCount', 'votesCount', 'sessionsCount', 'alertsCount', 'status', 'summary']) &&
+             data.backupId is string && data.backupId.size() >= 1 && data.backupId.size() <= 64 &&
+             data.backupDate is string && data.backupDate.size() >= 8 && data.backupDate.size() <= 32 &&
+             data.createdAt is string && data.createdAt.size() >= 8 && data.createdAt.size() <= 64 &&
+             data.triggeredBy is string && data.triggeredBy.size() >= 1 && data.triggeredBy.size() <= 128 &&
+             data.billsCount is number && data.billsCount >= 0 && data.billsCount <= 1000 &&
+             data.votesCount is number && data.votesCount >= 0 && data.votesCount <= 1000 &&
+             (!('sessionsCount' in data) || (data.sessionsCount is number && data.sessionsCount >= 0 && data.sessionsCount <= 1000)) &&
+             (!('alertsCount' in data) || (data.alertsCount is number && data.alertsCount >= 0 && data.alertsCount <= 1000)) &&
+             data.status is string && data.status.size() >= 1 && data.status.size() <= 32 &&
+             (!('summary' in data) || (data.summary is string && data.summary.size() <= 512));
     }
 
-    // User profiles
+    // 4. User profiles (PII-isolated, owner-only)
     match /users/{userId} {
-      allow read: if isOwner(userId);
-      allow create: if isOwner(userId) && isValidId(userId) && isValidUser(incoming());
-      allow update: if isOwner(userId) && isValidUser(incoming()) && incoming().uid == existing().uid;
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUser(incoming()) &&
+                       (!('createdAt' in incoming()) || incoming().createdAt == request.time) &&
+                       (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUser(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+                       incoming().updatedAt == request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'address', 'state', 'updatedAt']);
       allow delete: if false;
     }
 
-    // Citizen votes on congressional legislation
+    // 5. Citizen votes on congressional legislation (owner-only read/list/write)
     match /votes/{voteId} {
-      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow create: if isSignedIn() && isValidId(voteId) && isValidVote(incoming());
-      allow update: if isSignedIn() && isValidVote(incoming()) && existing().userId == request.auth.uid && incoming().userId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(voteId) && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(voteId) &&
+                       isValidVote(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(voteId) &&
+                       isValidVote(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().billId == existing().billId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['vote', 'timestamp']);
       allow delete: if false;
     }
 
-    // Baseline congressional data (bills, voting, alerts, accomplishments)
+    // 6. Baseline congressional data (public read; verified signed-in user writes)
     match /baseline_data/{dataType} {
       allow read: if true;
-      allow create, update: if isValidId(dataType) && isValidBaselineData(incoming());
+      allow create: if isSignedIn() &&
+                       isValidId(dataType) &&
+                       isValidBaselineData(incoming()) &&
+                       incoming().dataType == dataType;
+      allow update: if isSignedIn() &&
+                       isValidId(dataType) &&
+                       isValidBaselineData(incoming()) &&
+                       incoming().dataType == existing().dataType &&
+                       incoming().dataType == dataType &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['backupDate', 'updatedAt', 'itemsCount', 'source', 'data']);
       allow delete: if false;
     }
 
-    // Daily backups archive for persistent daily snapshots
+    // 7. Daily backups archive (public read; verified signed-in user writes)
     match /daily_backups/{backupId} {
       allow read: if true;
-      allow create, update: if isValidId(backupId) && isValidDailyBackup(incoming());
+      allow create: if isSignedIn() &&
+                       isValidId(backupId) &&
+                       isValidDailyBackup(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(backupId) &&
+                       isValidDailyBackup(incoming()) && (
+                         isAdmin() || (
+                           incoming().backupId == existing().backupId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'backupDate',
+                             'createdAt',
+                             'triggeredBy',
+                             'billsCount',
+                             'votesCount',
+                             'sessionsCount',
+                             'alertsCount',
+                             'status',
+                             'summary'
+                           ])
+                         )
+                       );
       allow delete: if false;
     }
   }

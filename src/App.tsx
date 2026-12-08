@@ -2,18 +2,16 @@ import React, { useState, useEffect } from "react";
 import Navigation from "./components/Navigation";
 import Dashboard from "./components/Dashboard";
 import PlainLanguageDirectory from "./components/PlainLanguageDirectory";
-import LegislativeSessions from "./components/LegislativeSessions";
 import RollCallVotesView from "./components/RollCallVotesView";
 import StandaloneChat from "./components/StandaloneChat";
 import BillDetailModal from "./components/BillDetailModal";
 import StateBriefing from "./components/StateBriefing";
-import UpcomingVoteAlerts from "./components/UpcomingVoteAlerts";
 import CitizensConsensus from "./components/CitizensConsensus";
 import VoterInformation from "./components/VoterInformation";
 import ApiDiagnosticsModal from "./components/ApiDiagnosticsModal";
 import MySquadDashboard from "./components/MySquadDashboard";
 import { Accomplishment, LegislativeSession, RollCallVote } from "./types";
-import { Landmark, Calendar, Settings, ArrowUpRight } from "lucide-react";
+import { Landmark, ArrowUpRight } from "lucide-react";
 import { getFirebaseBaseline, saveFirebaseBaseline } from "./services/firebaseBackupService";
 
 export default function App() {
@@ -131,21 +129,30 @@ export default function App() {
       const resp = await fetch("/api/legislation/accomplishments");
       if (resp.ok) {
         const resJson = await resp.json();
+        const isStaticFallback = resJson?.source === "cache" || resJson?.source === "fallback";
+        if (isStaticFallback) {
+          const fbBaseline = await getFirebaseBaseline<Accomplishment>("accomplishments");
+          if (fbBaseline && fbBaseline.length > 0) {
+            setAccomplishments(fbBaseline);
+            setIsLive(true);
+            return;
+          }
+        }
         if (resJson && resJson.data && resJson.data.length > 0) {
           setAccomplishments(resJson.data);
-          setIsLive(resJson.source !== "cache" && resJson.source !== "fallback");
-          saveFirebaseBaseline("accomplishments", resJson.data, "client_sync");
+          setIsLive(true);
+          saveFirebaseBaseline("accomplishments", resJson.data, resJson.source || "client_sync");
           return;
         }
       }
-      // If server response is empty or failed, fetch baseline directly from Firestore
+      // If server response is empty or failed, fetch most recently pulled baseline from Firestore/localStorage
       const fbBaseline = await getFirebaseBaseline<Accomplishment>("accomplishments");
       if (fbBaseline && fbBaseline.length > 0) {
         setAccomplishments(fbBaseline);
         setIsLive(true);
       }
     } catch (err) {
-      console.warn("Accomplishments load notice, checking Firebase baseline:", err);
+      console.warn("Accomplishments load notice, checking most recently pulled baseline:", err);
       const fbBaseline = await getFirebaseBaseline<Accomplishment>("accomplishments");
       if (fbBaseline && fbBaseline.length > 0) {
         setAccomplishments(fbBaseline);
@@ -162,19 +169,26 @@ export default function App() {
       const resp = await fetch("/api/legislation/sessions");
       if (resp.ok) {
         const resJson = await resp.json();
+        const isStaticFallback = resJson?.source === "cache" || resJson?.source === "fallback";
+        if (isStaticFallback) {
+          const fbBaseline = await getFirebaseBaseline<LegislativeSession>("sessions");
+          if (fbBaseline && fbBaseline.length > 0) {
+            setSessions(fbBaseline);
+            return;
+          }
+        }
         if (resJson && resJson.data && resJson.data.length > 0) {
           setSessions(resJson.data);
-          saveFirebaseBaseline("sessions", resJson.data, "client_sync");
+          saveFirebaseBaseline("sessions", resJson.data, resJson.source || "client_sync");
           return;
         }
       }
-      // Fall back to Firestore baseline
       const fbBaseline = await getFirebaseBaseline<LegislativeSession>("sessions");
       if (fbBaseline && fbBaseline.length > 0) {
         setSessions(fbBaseline);
       }
     } catch (err) {
-      console.warn("Sessions load notice, checking Firebase baseline:", err);
+      console.warn("Sessions load notice, checking most recently pulled baseline:", err);
       const fbBaseline = await getFirebaseBaseline<LegislativeSession>("sessions");
       if (fbBaseline && fbBaseline.length > 0) {
         setSessions(fbBaseline);
@@ -190,19 +204,26 @@ export default function App() {
       const resp = await fetch("/api/legislation/votes");
       if (resp.ok) {
         const resJson = await resp.json();
+        const isStaticFallback = resJson?.source === "cache" || resJson?.source === "fallback";
+        if (isStaticFallback) {
+          const fbBaseline = await getFirebaseBaseline<RollCallVote>("votes");
+          if (fbBaseline && fbBaseline.length > 0) {
+            setVotes(fbBaseline);
+            return;
+          }
+        }
         if (resJson && resJson.data && resJson.data.length > 0) {
           setVotes(resJson.data);
-          saveFirebaseBaseline("votes", resJson.data, "client_sync");
+          saveFirebaseBaseline("votes", resJson.data, resJson.source || "client_sync");
           return;
         }
       }
-      // Fall back to Firestore baseline
       const fbBaseline = await getFirebaseBaseline<RollCallVote>("votes");
       if (fbBaseline && fbBaseline.length > 0) {
         setVotes(fbBaseline);
       }
     } catch (err) {
-      console.warn("Votes load notice, checking Firebase baseline:", err);
+      console.warn("Votes load notice, checking most recently pulled baseline:", err);
       const fbBaseline = await getFirebaseBaseline<RollCallVote>("votes");
       if (fbBaseline && fbBaseline.length > 0) {
         setVotes(fbBaseline);
@@ -234,6 +255,7 @@ export default function App() {
             toggleFollowLegislator={toggleFollowLegislator}
             selectedLocalState={selectedLocalState}
             onNavigateToTab={setActiveTab}
+            onStateChange={handleStateChange}
           />
         );
       case "bills":
@@ -307,23 +329,23 @@ export default function App() {
       </main>
 
       {/* 3. Footer */}
-      <footer className="bg-stone-900 border-t border-stone-800 shrink-0 py-6 text-stone-400 mt-auto font-sans">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between text-xs space-y-4 md:space-y-0">
-          <div className="flex items-center space-x-2">
-            <div className="p-1.5 bg-stone-800 text-amber-600 rounded">
+      <footer className="bg-[#1A1A1A] border-t-2 border-[#1A1A1A] shrink-0 py-6 text-stone-400 mt-auto font-serif">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between text-xs gap-4">
+          <div className="flex items-center space-x-2.5">
+            <div className="p-1.5 bg-stone-800 text-amber-400 border border-stone-700">
               <Landmark className="h-4 w-4" />
             </div>
             <div>
-              <span className="font-bold text-stone-200 font-display text-sm tracking-wide">CapitolTrack Civics</span>
-              <p className="text-[10px] text-stone-400 font-sans">Official real-world parameters from Congress.gov & grounded search indices</p>
+              <span className="font-masthead font-bold text-stone-200 text-sm tracking-wide">The Citizens Sentinel</span>
+              <p className="text-[11px] text-stone-400 font-serif italic">The Non-Partisan Watchdog for the 119th Congress</p>
             </div>
           </div>
           
-          <div className="flex gap-4 font-semibold text-stone-400">
-            <span className="text-[10px] uppercase font-mono tracking-widest text-stone-500">Feed v5.0 (Mid-June 2026)</span>
-            <span>|</span>
-            <a href="https://congress.gov" target="_blank" rel="noreferrer" className="flex items-center gap-0.5 hover:text-white transition">
-              Congress.gov portal <ArrowUpRight className="h-3 w-3" />
+          <div className="flex items-center gap-4 text-xs font-mono text-stone-400">
+            <span>Non-Partisan Public Service</span>
+            <span aria-hidden="true">·</span>
+            <a href="https://www.congress.gov" target="_blank" rel="noreferrer" className="flex items-center gap-1 hover:text-white transition-colors">
+              Official Congress.gov <ArrowUpRight className="h-3 w-3" />
             </a>
           </div>
         </div>

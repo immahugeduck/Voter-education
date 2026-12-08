@@ -44,10 +44,10 @@ export default function FirebaseBaselineBackupCard({
       setErrorMessage(null);
       const res = await triggerDailyBackup();
       if (res.success) {
-        setSuccessMessage("Daily backup to Firebase Firestore succeeded!");
+        setSuccessMessage(res.message || "Daily backup completed!");
         await loadStatus();
         if (onBackupComplete) onBackupComplete();
-        setTimeout(() => setSuccessMessage(null), 4000);
+        setTimeout(() => setSuccessMessage(null), 5000);
       } else {
         setErrorMessage(res.message || "Daily backup could not be completed.");
       }
@@ -173,7 +173,7 @@ export default function FirebaseBaselineBackupCard({
       <div className="text-xs text-stone-600 font-sans leading-relaxed flex items-start gap-2 bg-stone-100/70 p-3 border border-stone-200">
         <Layers className="w-4 h-4 text-stone-600 shrink-0 mt-0.5" />
         <span>
-          <strong>Why this matters:</strong> Whenever live Congress.gov or AI search grounding calls fail, time out, or hit rate limits, CapitolTrack automatically serves these daily baseline snapshots from Google Cloud Firestore. This guarantees the information displayed is always current to within 24 hours, rather than falling back to static fixtures from weeks ago.
+          <strong>Why this matters:</strong> Whenever live Congress.gov, GovTrack, or AI search grounding calls fail, time out, or hit rate limits, The Citizens Sentinel automatically serves the <strong>most recently pulled API snapshot</strong> (persisted across server disk, Cloud Firestore, and local storage{status?.source ? ` · active feed: ${status.source}` : ""}) so the front page never reverts to outdated bills from months ago.
         </span>
       </div>
     </div>

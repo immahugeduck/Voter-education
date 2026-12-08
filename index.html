@@ -3,11 +3,64 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>The Citizens Sentinel | The Plain-Language Watchdog for the 119th Congress</title>
+    <title>The Citizens Sentinel — 119th Congress Watchdog</title>
+    <meta
+      name="description"
+      content="Non-partisan legislative newspaper and civic intelligence platform translating 119th U.S. Congress bills, roll-call votes, and representative scorecards into plain English."
+    />
+    <meta property="og:title" content="The Citizens Sentinel — 119th Congress Watchdog" />
+    <meta
+      property="og:description"
+      content="Non-partisan legislative newspaper and civic intelligence platform translating 119th U.S. Congress bills, roll-call votes, and representative scorecards into plain English."
+    />
+    <script>
+      (function () {
+        var OriginalWebSocket = window.WebSocket;
+        if (!OriginalWebSocket) return;
+        function PatchedWebSocket(url, protocols) {
+          var protoStr = Array.isArray(protocols) ? protocols.join(",") : String(protocols || "");
+          var urlStr = String(url || "");
+          if (
+            protoStr.indexOf("vite-hmr") !== -1 ||
+            protoStr.indexOf("vite-ping") !== -1 ||
+            urlStr.indexOf(":24678") !== -1
+          ) {
+            var dummy = new EventTarget();
+            Object.defineProperties(dummy, {
+              readyState: { value: 1, writable: true },
+              OPEN: { value: 1 },
+              CONNECTING: { value: 0 },
+              CLOSING: { value: 2 },
+              CLOSED: { value: 3 },
+              url: { value: urlStr },
+              protocol: { value: protoStr },
+              send: { value: function () {} },
+              close: {
+                value: function () {
+                  this.readyState = 3;
+                }
+              }
+            });
+            setTimeout(function () {
+              dummy.dispatchEvent(new Event("open"));
+            }, 0);
+            return dummy;
+          }
+          return protocols !== undefined
+            ? new OriginalWebSocket(url, protocols)
+            : new OriginalWebSocket(url);
+        }
+        PatchedWebSocket.prototype = OriginalWebSocket.prototype;
+        PatchedWebSocket.CONNECTING = OriginalWebSocket.CONNECTING;
+        PatchedWebSocket.OPEN = OriginalWebSocket.OPEN;
+        PatchedWebSocket.CLOSING = OriginalWebSocket.CLOSING;
+        PatchedWebSocket.CLOSED = OriginalWebSocket.CLOSED;
+        window.WebSocket = PatchedWebSocket;
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

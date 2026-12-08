@@ -25,21 +25,21 @@
         "vote": { "type": "string", "enum": ["yea", "nay"] },
         "timestamp": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "billId", "vote"]
+      "required": ["userId", "billId", "vote", "timestamp"]
     },
     "BaselineData": {
       "title": "BaselineData",
-      "description": "Persistent baseline congressional data (bills, votes, alerts, sessions) stored as daily fallback",
+      "description": "Persistent baseline congressional data (bills, votes, alerts, sessions, accomplishments) stored as daily fallback",
       "type": "object",
       "properties": {
         "dataType": { "type": "string", "enum": ["bills", "votes", "accomplishments", "sessions", "alerts"] },
-        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
         "backupDate": { "type": "string", "maxLength": 32 },
         "itemsCount": { "type": "number" },
         "source": { "type": "string", "maxLength": 128 },
         "data": { "type": "array" }
       },
-      "required": ["dataType", "backupDate", "itemsCount"]
+      "required": ["dataType", "backupDate", "updatedAt", "itemsCount", "source", "data"]
     },
     "DailyBackup": {
       "title": "DailyBackup",
@@ -48,13 +48,16 @@
       "properties": {
         "backupId": { "type": "string", "maxLength": 64 },
         "backupDate": { "type": "string", "maxLength": 32 },
-        "createdAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
         "triggeredBy": { "type": "string", "maxLength": 128 },
         "billsCount": { "type": "number" },
         "votesCount": { "type": "number" },
-        "status": { "type": "string", "maxLength": 32 }
+        "sessionsCount": { "type": "number" },
+        "alertsCount": { "type": "number" },
+        "status": { "type": "string", "maxLength": 32 },
+        "summary": { "type": "string", "maxLength": 512 }
       },
-      "required": ["backupId", "backupDate", "billsCount", "votesCount"]
+      "required": ["backupId", "backupDate", "createdAt", "triggeredBy", "billsCount", "votesCount", "status"]
     }
   },
   "firestore": {

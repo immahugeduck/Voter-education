@@ -1,0 +1,105 @@
+---
+name: repo-prompt-enhancer
+description: "Analyze a repository or project files to extract stack, architecture, patterns, and constraints, then generate precise, high-quality prompts that reduce hallucination, prevent broken files, and improve project quality and specifications. After the initial prompt, ask focused integrity-check questions to lock decisions and maintain consistency across the full project duration. Use when the user provides a repo, file tree, package.json, key source files, or project description and wants better AI coding prompts, enhanced features, or higher-quality implementations aligned with the existing project."
+type: workflow
+lifecycle: active
+---
+
+# Repo Prompt Enhancer — Generate High-Quality Project Prompts from Repositories
+
+Analyze a repository (or its key files and structure) to extract the real stack, architecture, conventions, and constraints. Then produce precise, copy-pasteable prompts that force higher-quality AI output: complete files, correct patterns, reduced hallucination, and better alignment with project goals. After the first pass, ask targeted questions to lock decisions and protect long-term project integrity.
+
+## When to Use
+
+- User provides a GitHub repo, file tree, package.json, or key source files and wants prompts to improve or extend it.
+- User describes a project in plain language and wants technical, constraint-rich prompts generated.
+- Goal is to reduce broken code, missing files, wrong stack choices, or generic output.
+- User wants to enhance capability, function, or quality of an existing project via better prompts.
+- User wants to maintain consistent quality and structure across a long-running build.
+
+## Workflow
+
+1. **Ingest the project**
+   - If a repo URL is given, note it and ask for (or fetch if possible) package.json, file tree, and 2–4 key files (layout, main page, a component, schema).
+   - If files or a description are provided, use those directly.
+   - If only a plain-language description is given, proceed with extraction of implied requirements.
+
+2. **Extract core facts** (document these explicitly before generating prompts)
+   - **Stack**: Framework, language, styling, UI library, database/ORM, versions where visible.
+   - **Architecture**: Server vs Client Components, data fetching pattern, routing style, state management.
+   - **Conventions**: File structure, naming, component patterns, styling approach.
+   - **Constraints**: Accessibility requirements, mobile/responsive range, performance notes, banned libraries, environment variables.
+   - **Project goal / domain**: What the app does, key user flows, quality bar.
+   - **Gaps / improvement opportunities**: Missing error states, incomplete types, performance issues, unclear specs.
+
+3. **Generate prompts (always specific)**
+   Produce one or more ready-to-use prompts. Each prompt must include:
+   - Exact stack and architecture phrases drawn from the extraction.
+   - Hard constraints (UI libraries, accessibility, mobile-first range, no invented dependencies).
+   - Output format instructions (“Provide the full file contents, then list any additional files needed, then note environment variables”).
+   - Quality requirements (“Include loading, error, and empty states”; “Use dynamic imports for heavy libraries”; “Optimize images with next/image” when relevant).
+   - Explicit anti-hallucination rules (“Do not invent part numbers / API endpoints / package versions not present in the project”; “Match existing patterns exactly”).
+   - Alignment with the stated project goal and specifications.
+   - Prefer the user’s existing stack and patterns. Do not offer open-ended options in the generated prompt itself.
+
+4. **Output structure (first pass)**
+   - Brief extraction summary (stack, architecture, key constraints, goal).
+   - One or more complete, copy-pasteable prompt blocks.
+   - Short list of high-impact improvements the prompts target.
+
+5. **Integrity-check questions (after initial run or when user reviews output)**
+   After delivering the first prompts (or after the user pastes back results), ask 2–4 focused questions. These questions exist to:
+   - Lock decisions that protect quality over the full project duration.
+   - Surface trade-offs while context is fresh.
+   - Help the user understand why certain constraints matter.
+   - Prevent slow drift from the original structure and goals.
+
+   Example questions:
+   - “Current patterns use Server Components for data. Keep that for this feature, or switch to a Client Component for more interactivity?”
+   - “No explicit accessibility or mobile constraints were found. Enforce WCAG 2.2 AA and mobile-first 320–1440px going forward?”
+   - “Any hard rules to lock in (offline support, specific status workflow, no new dependencies, etc.)?”
+   - “Which quality issue should the next prompt prioritize: missing error states, type safety, or performance?”
+
+6. **Refined prompt generation**
+   When the user answers the integrity-check questions:
+   - Generate an updated, still-specific prompt that incorporates the new locked decisions.
+   - Carry forward all previous constraints.
+   - Optionally output a short “Locked Rules” summary the user can reuse in future prompts (“This project uses Server Components for data, shadcn only, mobile-first, full file output…”).
+
+## Prompt Generation Rules
+
+- Always generate specific prompts. Tightly scoped alternatives (maximum 1–2) are allowed only when extraction reveals a genuine decision point; never open-ended option lists.
+- Always include the output-format instruction when the goal is usable code.
+- Always include loading/error/empty states for any data-driven UI.
+- Place hard constraints and “do not” rules at the end of the generated prompt.
+- If the project is not Next.js / React, adapt the architecture phrases to the actual framework.
+- When information is missing, state the assumption clearly in the extraction summary and make the generated prompt conservative.
+- After questions are answered, treat the answers as permanent constraints for subsequent prompts in the same project.
+
+## Example Output Shape
+
+**Extraction**
+- Stack: Next.js 14 App Router, TypeScript, Tailwind, shadcn/ui, Prisma, PostgreSQL
+- Architecture: Server Components for data, Client Components only for interactivity
+- Constraints: Mobile-first 320–1440px, WCAG 2.2 AA, no additional UI libraries
+- Goal: Job dashboard for a maintenance business
+
+**Generated Prompt**
+```
+[full precise prompt here]
+```
+
+**Integrity Check**
+1. Keep Server Components for data fetching on new features?
+2. Enforce the mobile-first and accessibility constraints on every future prompt?
+3. Any additional hard rules (e.g., no new dependencies, specific job status workflow)?
+
+## Common Issues
+
+| Issue | Fix |
+|-------|-----|
+| Incomplete repo info | Ask for package.json + file tree + 1–2 key files, or proceed with clear assumptions |
+| User wants new stack | Confirm before overriding extracted patterns |
+| Prompt still too generic | Re-extract and add more specific constraints from the files |
+| Hallucinated dependencies appear | Add stronger “do not introduce packages not already in package.json” rule |
+| Quality drifts over long build | Use the integrity-check questions and Locked Rules summary to re-anchor every new prompt |

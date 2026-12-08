@@ -41,6 +41,8 @@ export interface PendingBillSummary {
   sponsorPartyChamber: string;
   oneLiner: string;
   plainSummary: string;
+  backgroundContext?: string;
+  potentialOutcomes?: string[];
   keyProvisions: string[];
   pros: string[];
   cons: string[];

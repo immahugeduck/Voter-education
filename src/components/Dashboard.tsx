@@ -24,6 +24,7 @@ import {
   HelpCircle
 } from "lucide-react";
 import { Accomplishment, LegislatorScorecard, DailyBrief, KeyIssue } from "../types";
+import { saveLastPulledLocalSnapshot, getLastPulledLocalSnapshot } from "../services/firebaseBackupService";
 
 interface DashboardProps {
   accomplishments: Accomplishment[];
@@ -130,8 +131,12 @@ export default function Dashboard({
   const [loadingBrief, setLoadingBrief] = useState<boolean>(false);
   const [loadingIssues, setLoadingIssues] = useState<boolean>(false);
   const [followedIssues, setFollowedIssues] = useState<string[]>(() => {
-    const saved = localStorage.getItem("capitol_followed_issues");
-    return saved ? JSON.parse(saved) : ["issue-ai-safety", "issue-clean-energy"];
+    try {
+      const saved = localStorage.getItem("capitol_followed_issues");
+      return saved ? JSON.parse(saved) : ["issue-ai-safety", "issue-clean-energy"];
+    } catch {
+      return ["issue-ai-safety", "issue-clean-energy"];
+    }
   });
 
   const toggleFollowIssue = (issueId: string) => {
@@ -147,13 +152,23 @@ export default function Dashboard({
   // Load Daily Brief & Key Issues
   useEffect(() => {
     async function fetchDailyBrief() {
+      // Hydrate immediately from last pulled snapshot if available
+      const cachedBrief = getLastPulledLocalSnapshot<DailyBrief>("dailyBrief");
+      if (cachedBrief) {
+        setDailyBrief(cachedBrief);
+      }
       try {
         setLoadingBrief(true);
         const resp = await fetch("/api/legislation/daily-brief");
         if (resp.ok) {
           const json = await resp.json();
           if (json && json.data) {
-            setDailyBrief(json.data);
+            if (json.source === "cache" && cachedBrief) {
+              setDailyBrief(cachedBrief);
+            } else {
+              setDailyBrief(json.data);
+              saveLastPulledLocalSnapshot("dailyBrief", json.data);
+            }
           }
         }
       } catch (err) {
@@ -164,13 +179,22 @@ export default function Dashboard({
     }
 
     async function fetchKeyIssues() {
+      const cachedIssues = getLastPulledLocalSnapshot<KeyIssue[]>("keyIssues");
+      if (cachedIssues && cachedIssues.length > 0) {
+        setKeyIssues(cachedIssues);
+      }
       try {
         setLoadingIssues(true);
         const resp = await fetch("/api/legislation/key-issues");
         if (resp.ok) {
           const json = await resp.json();
-          if (json && Array.isArray(json.data)) {
-            setKeyIssues(json.data);
+          if (json && Array.isArray(json.data) && json.data.length > 0) {
+            if (json.source === "cache" && cachedIssues && cachedIssues.length > 0) {
+              setKeyIssues(cachedIssues);
+            } else {
+              setKeyIssues(json.data);
+              saveLastPulledLocalSnapshot("keyIssues", json.data);
+            }
           }
         }
       } catch (err) {
@@ -202,12 +226,23 @@ export default function Dashboard({
   // Load all current legislators from the parsed csv endpoint
   useEffect(() => {
     async function loadLegislators() {
+      const cachedLegs = getLastPulledLocalSnapshot<LegislatorScorecard[]>("legislators");
+      if (cachedLegs && cachedLegs.length > 0) {
+        setLegislators(cachedLegs);
+      }
       try {
         setLoadingLegs(true);
         const resp = await fetch("/api/legislation/legislators");
         if (resp.ok) {
           const resJson = await resp.json();
-          setLegislators(resJson.data || []);
+          if (resJson && Array.isArray(resJson.data) && resJson.data.length > 0) {
+            if (resJson.source === "fallback" && cachedLegs && cachedLegs.length > 0) {
+              setLegislators(cachedLegs);
+            } else {
+              setLegislators(resJson.data);
+              saveLastPulledLocalSnapshot("legislators", resJson.data);
+            }
+          }
         }
       } catch (err) {
         console.warn("Legislators load notice in dashboard:", err);
@@ -820,7 +855,7 @@ export default function Dashboard({
                       </div>
                       <div>
                         <h4 className="text-xs font-bold leading-snug">{com.name}</h4>
-                        <p className={`text-[10.5px] leading-relaxed mt-1 ${isSelected ? "text-stone-350" : "text-stone-500"}`}>
+                        <p className={`text-[10.5px] leading-relaxed mt-1 ${isSelected ? "text-stone-300" : "text-stone-500"}`}>
                           {com.desc}
                         </p>
                       </div>
@@ -857,7 +892,7 @@ export default function Dashboard({
                     </div>
                   ) : (
                     committeeMembers.map((member) => (
-                      <div key={member.id} className="flex items-center justify-between text-xs p-1.5 bg-stone-950/60 rounded border border-stone-850">
+                      <div key={member.id} className="flex items-center justify-between text-xs p-1.5 bg-stone-950/60 rounded border border-stone-800">
                         <div>
                           <span className="font-bold text-stone-200 block">{member.name}</span>
                           <span className="text-[9px] text-stone-400 font-mono uppercase">{member.party}-{member.state} | {member.chamber}</span>
@@ -911,7 +946,7 @@ export default function Dashboard({
                   placeholder="Search politician name or ID..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full bg-stone-50 border border-stone-250 rounded-none py-2 pl-9 pr-4 text-xs font-medium focus:outline-none focus:border-amber-500 focus:bg-[#F9F8F6] transition-all"
+                  className="w-full bg-stone-50 border border-stone-300 rounded-none py-2 pl-9 pr-4 text-xs font-medium focus:outline-none focus:border-amber-500 focus:bg-[#F9F8F6] transition-all"
                 />
               </div>
 
@@ -920,7 +955,7 @@ export default function Dashboard({
                 <select
                   value={chamberFilter}
                   onChange={(e) => setChamberFilter(e.target.value as any)}
-                  className="w-full bg-stone-50 border border-stone-250 rounded-none py-2 px-3 text-xs font-semibold focus:outline-none focus:border-amber-500 transition-all"
+                  className="w-full bg-stone-50 border border-stone-300 rounded-none py-2 px-3 text-xs font-semibold focus:outline-none focus:border-amber-500 transition-all"
                 >
                   <option value="ALL">All Chambers</option>
                   <option value="House">House</option>
@@ -933,7 +968,7 @@ export default function Dashboard({
                 <select
                   value={partyFilter}
                   onChange={(e) => setPartyFilter(e.target.value as any)}
-                  className="w-full bg-stone-50 border border-stone-250 rounded-none py-2 px-3 text-xs font-semibold focus:outline-none focus:border-amber-500 transition-all"
+                  className="w-full bg-stone-50 border border-stone-300 rounded-none py-2 px-3 text-xs font-semibold focus:outline-none focus:border-amber-500 transition-all"
                 >
                   <option value="ALL">All Parties</option>
                   <option value="D">Democrats (D)</option>
@@ -946,7 +981,7 @@ export default function Dashboard({
                 <select
                   value={stateFilter}
                   onChange={(e) => setStateFilter(e.target.value)}
-                  className="w-full bg-stone-50 border border-stone-250 rounded-none py-2 px-3 text-xs font-semibold focus:outline-none focus:border-amber-500 transition-all"
+                  className="w-full bg-stone-50 border border-stone-300 rounded-none py-2 px-3 text-xs font-semibold focus:outline-none focus:border-amber-500 transition-all"
                 >
                   <option value="ALL">All States</option>
                   {Object.entries(STATE_NAMES).map(([code, name]) => (
@@ -960,7 +995,7 @@ export default function Dashboard({
                 <select
                   value={sortFilter}
                   onChange={(e) => setSortFilter(e.target.value as any)}
-                  className="w-full bg-stone-50 border border-stone-250 rounded-none py-2 px-3 text-xs font-semibold text-amber-700 focus:outline-none focus:border-amber-500 transition-all"
+                  className="w-full bg-stone-50 border border-stone-300 rounded-none py-2 px-3 text-xs font-semibold text-amber-700 focus:outline-none focus:border-amber-500 transition-all"
                 >
                   <option value="NAME">Sort: Name (A-Z)</option>
                   <option value="WORST_GRADE">Sort: Worst Index Grade First</option>
@@ -992,7 +1027,7 @@ export default function Dashboard({
                   return (
                     <div 
                       key={leg.id}
-                      className="bg-[#F9F8F6] rounded-none border border-stone-250 hover:border-stone-400 p-5 flex flex-col justify-between transition-all shadow-sm group hover:-transtone-y-0.5"
+                      className="bg-[#F9F8F6] rounded-none border border-stone-300 hover:border-stone-400 p-5 flex flex-col justify-between transition-all shadow-sm group hover:-translate-y-0.5"
                     >
                       <div className="space-y-3.5">
                         <div className="flex items-start gap-3">
@@ -1001,6 +1036,12 @@ export default function Dashboard({
                               src={leg.imageUrl}
                               alt={leg.name}
                               referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                e.currentTarget.onerror = null;
+                                e.currentTarget.src = `data:image/svg+xml;utf8,${encodeURIComponent(
+                                  `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><rect width="96" height="96" fill="#E7E5E4"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#44403C" font-family="Georgia, serif" font-size="36" font-weight="bold">${(leg.name.replace(/^(Sen\.|Rep\.)\s*/i, "").charAt(0) || "C").toUpperCase()}</text></svg>`
+                                )}`;
+                              }}
                               className="h-12 w-12 rounded-full object-cover border border-stone-200 bg-stone-50"
                             />
                           ) : (
@@ -1016,7 +1057,7 @@ export default function Dashboard({
                                   ? "bg-blue-50 text-blue-700 border border-blue-100" 
                                   : leg.party === "R" 
                                     ? "bg-red-50 text-red-700 border border-red-100" 
-                                    : "bg-stone-100 text-stone-705 border border-stone-200"
+                                    : "bg-stone-100 text-stone-700 border border-stone-200"
                               }`}>
                                 {leg.party}-{leg.state}
                               </span>
@@ -1025,7 +1066,7 @@ export default function Dashboard({
                               {leg.chamber} • {getFullStateName(leg.state)}
                             </p>
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5">
-                              <p className="text-[10px] font-medium text-stone-450">
+                              <p className="text-[10px] font-medium text-stone-500">
                                 Attendance Rate: <span className="text-stone-700 font-bold">{leg.attendanceRate}%</span>
                               </p>
                               {leg.libertyProsperityIndex && (
@@ -1073,8 +1114,8 @@ export default function Dashboard({
                                       <span className="font-mono font-bold text-amber-600 bg-[#F9F8F6] px-1.5 py-0.2 rounded border border-stone-200">{v.billId}</span>
                                       <span className={`font-mono font-bold px-1.5 py-0.2 rounded ${
                                         v.vote === "Yea" 
-                                          ? "bg-emerald-50 text-emerald-700 border border-emerald-150" 
-                                          : "bg-rose-50 text-rose-700 border border-rose-150"
+                                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200" 
+                                          : "bg-rose-50 text-rose-700 border border-rose-200"
                                       }`}>
                                         {v.vote}
                                       </span>

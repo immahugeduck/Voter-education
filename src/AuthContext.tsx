@@ -31,29 +31,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const unsubscribe = auth.onAuthStateChanged(async (currentUser) => {
       setUser(currentUser);
-      if (currentUser) {
-        // Fetch or create user profile in Firestore
-        const userRef = doc(db, 'users', currentUser.uid);
-        const userSnap = await getDoc(userRef);
-        if (userSnap.exists()) {
-          setUserProfile(userSnap.data());
+      try {
+        if (currentUser) {
+          // Fetch or create user profile in Firestore
+          const userRef = doc(db, 'users', currentUser.uid);
+          const userSnap = await getDoc(userRef);
+          if (userSnap.exists()) {
+            setUserProfile(userSnap.data());
+          } else {
+            const newProfile = {
+              uid: currentUser.uid,
+              email: currentUser.email || '',
+              displayName: currentUser.displayName || '',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+              state: '',
+              address: ''
+            };
+            await setDoc(userRef, newProfile);
+            setUserProfile(newProfile);
+          }
         } else {
-          const newProfile = {
+          setUserProfile(null);
+        }
+      } catch (err) {
+        console.warn('Firestore user profile sync notice:', err);
+        if (currentUser) {
+          setUserProfile({
             uid: currentUser.uid,
-            email: currentUser.email,
-            displayName: currentUser.displayName,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
+            email: currentUser.email || '',
+            displayName: currentUser.displayName || '',
             state: '',
             address: ''
-          };
-          await setDoc(userRef, newProfile);
-          setUserProfile(newProfile);
+          });
         }
-      } else {
-        setUserProfile(null);
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     });
 
     return unsubscribe;
@@ -78,9 +92,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updateLocation = async (state: string, address: string) => {
     if (!user) return;
-    const userRef = doc(db, 'users', user.uid);
-    await setDoc(userRef, { state, address, updatedAt: serverTimestamp() }, { merge: true });
     setUserProfile((prev: any) => ({ ...prev, state, address }));
+    try {
+      const userRef = doc(db, 'users', user.uid);
+      await setDoc(
+        userRef,
+        {
+          uid: user.uid,
+          email: user.email || '',
+          state: state.slice(0, 10),
+          address: address.slice(0, 512),
+          updatedAt: serverTimestamp()
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Firestore location update notice:', err);
+    }
   };
 
   return (
