@@ -10,6 +10,10 @@
         "displayName": { "type": "string", "maxLength": 256 },
         "address": { "type": "string", "maxLength": 512 },
         "state": { "type": "string", "maxLength": 10 },
+        "followedLegislators": {
+          "type": "array",
+          "description": "Bounded list (max 100) of followed 119th Congress legislator bioguide IDs"
+        },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

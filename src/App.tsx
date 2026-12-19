@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import Navigation from "./components/Navigation";
 import Dashboard from "./components/Dashboard";
 import PlainLanguageDirectory from "./components/PlainLanguageDirectory";
@@ -10,32 +10,110 @@ import CitizensConsensus from "./components/CitizensConsensus";
 import VoterInformation from "./components/VoterInformation";
 import ApiDiagnosticsModal from "./components/ApiDiagnosticsModal";
 import MySquadDashboard from "./components/MySquadDashboard";
-import { Accomplishment, LegislativeSession, RollCallVote } from "./types";
+import {
+  Accomplishment,
+  AiInquiryContext,
+  LegislativeSession,
+  RollCallVote,
+} from "./types";
 import { Landmark, ArrowUpRight } from "lucide-react";
 import { getFirebaseBaseline, saveFirebaseBaseline } from "./services/firebaseBackupService";
+import { useAuth } from "./AuthContext";
+
+const FOLLOWED_STORAGE_KEY = "capitol_followed_legislators";
+
+function readLocalFollowed(): string[] {
+  try {
+    const saved = localStorage.getItem(FOLLOWED_STORAGE_KEY);
+    if (!saved) return [];
+    const parsed = JSON.parse(saved);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0).slice(0, 100)
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function App() {
+  const { user, userProfile, updateFollowedLegislators } = useAuth();
+
   const [activeTab, setActiveTab] = useState<string>("dashboard");
   const [selectedBillId, setSelectedBillId] = useState<string | null>(null);
+  const [aiContext, setAiContext] = useState<AiInquiryContext | null>(null);
 
   // Core Legislative Data States
   const [accomplishments, setAccomplishments] = useState<Accomplishment[]>([]);
   const [sessions, setSessions] = useState<LegislativeSession[]>([]);
   const [votes, setVotes] = useState<RollCallVote[]>([]);
   const [watchlist, setWatchlist] = useState<string[]>([]);
-  const [followedLegislators, setFollowedLegislators] = useState<string[]>([]);
-  
-  // Status check for live grounded intelligence (GEMINI_API_KEY check)
+  const [followedLegislators, setFollowedLegislators] = useState<string[]>(() =>
+    readLocalFollowed()
+  );
+
+  // Status & Diagnostics
   const [isLive, setIsLive] = useState<boolean>(true);
   const [showDiagnostics, setShowDiagnostics] = useState<boolean>(false);
   const [selectedLocalState, setSelectedLocalState] = useState<string>(() => {
-    return localStorage.getItem("capitol_user_local_state") || "NY";
+    try {
+      return localStorage.getItem("capitol_user_local_state") || "NY";
+    } catch {
+      return "NY";
+    }
   });
+
+  const syncedUidRef = useRef<string | null>(null);
 
   const handleStateChange = (stateCode: string) => {
     setSelectedLocalState(stateCode);
-    localStorage.setItem("capitol_user_local_state", stateCode);
+    try {
+      localStorage.setItem("capitol_user_local_state", stateCode);
+    } catch {
+      // Ignore storage errors
+    }
   };
+
+  // Unified 1-click AI handoff from any view/modal into the single Sentinel AI tab
+  const handleAskAi = useCallback((ctx: AiInquiryContext) => {
+    setAiContext(ctx);
+    setSelectedBillId(null);
+    setActiveTab("chat");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  // Sync followedLegislators with Firestore when signed in, falling back to localStorage when signed out
+  useEffect(() => {
+    if (!user) {
+      syncedUidRef.current = null;
+      return;
+    }
+    if (!userProfile || userProfile.uid !== user.uid) return;
+    if (syncedUidRef.current === user.uid) return;
+
+    syncedUidRef.current = user.uid;
+    const cloudList = Array.isArray(userProfile.followedLegislators)
+      ? userProfile.followedLegislators.filter((id) => typeof id === "string" && id.trim().length > 0)
+      : [];
+    const localList = readLocalFollowed();
+
+    if (cloudList.length > 0) {
+      // Merge any locally drafted lawmakers not yet in Firestore, bounded to 100
+      const merged = Array.from(new Set([...cloudList, ...localList])).slice(0, 100);
+      setFollowedLegislators(merged);
+      try {
+        localStorage.setItem(FOLLOWED_STORAGE_KEY, JSON.stringify(merged));
+      } catch {
+        // Ignore storage errors
+      }
+      if (merged.length !== cloudList.length) {
+        updateFollowedLegislators(merged);
+      }
+    } else if (localList.length > 0) {
+      // Seed cloud profile from local browser follows on first sign-in
+      setFollowedLegislators(localList);
+      updateFollowedLegislators(localList);
+    }
+  }, [user, userProfile, updateFollowedLegislators]);
 
   // Refresh status triggers
   const [loadingAccomplishments, setLoadingAccomplishments] = useState(false);
@@ -44,28 +122,21 @@ export default function App() {
 
   // Initialize data on load
   useEffect(() => {
-    // Read watchlist from client storage to guarantee citizen tracking state
-    const saved = localStorage.getItem("capitol_watchlist");
-    if (saved) {
-      try {
-        setWatchlist(JSON.parse(saved));
-      } catch (e) {
-        console.error("Cache parsing mismatch:", e);
-      }
+    try {
+      const saved = localStorage.getItem("capitol_watchlist");
+      if (saved) setWatchlist(JSON.parse(saved));
+    } catch {
+      // Ignore parse errors
     }
 
-    // Read followed legislators roster list
-    const savedFollows = localStorage.getItem("capitol_followed_legislators");
-    if (savedFollows) {
+    const hasStoredState = (() => {
       try {
-        setFollowedLegislators(JSON.parse(savedFollows));
-      } catch (e) {
-        console.error("Follow parameters mismatch:", e);
+        return localStorage.getItem("capitol_user_local_state");
+      } catch {
+        return null;
       }
-    }
+    })();
 
-    // Attempt automatic geolocation on startup if user hasn't selected one previously
-    const hasStoredState = localStorage.getItem("capitol_user_local_state");
     if (!hasStoredState && typeof navigator !== "undefined" && navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         async (position) => {
@@ -77,18 +148,15 @@ export default function App() {
             if (!response.ok) return;
             const data = await response.json();
             if (data && data.state) {
-              const code = data.state.toUpperCase();
-              if (code && code.length === 2) {
-                handleStateChange(code);
-                console.log("Automatically set home state based on geolocation:", code);
-              }
+              const code = String(data.state).toUpperCase();
+              if (code.length === 2) handleStateChange(code);
             }
-          } catch (err) {
-            console.warn("Reverse geocoding notice:", err);
+          } catch {
+            // Geolocation reverse-lookup optional
           }
         },
-        (err) => {
-          console.warn("Geolocation prompt declined or unavailable:", err?.message || err);
+        () => {
+          // User declined geolocation
         },
         { timeout: 5000, maximumAge: 3600000 }
       );
@@ -101,26 +169,33 @@ export default function App() {
 
   // Save watchlist on change
   const toggleWatchlist = (id: string) => {
-    let updated: string[];
-    if (watchlist.includes(id)) {
-      updated = watchlist.filter(item => item !== id);
-    } else {
-      updated = [...watchlist, id];
-    }
-    setWatchlist(updated);
-    localStorage.setItem("capitol_watchlist", JSON.stringify(updated));
+    setWatchlist((prev) => {
+      const updated = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+      try {
+        localStorage.setItem("capitol_watchlist", JSON.stringify(updated));
+      } catch {
+        // Ignore storage errors
+      }
+      return updated;
+    });
   };
 
-  // Toggle following a legislative star roster team
+  // Toggle following a legislator — syncs to Firestore when signed in, always caches locally
   const toggleFollowLegislator = (id: string) => {
-    let updated: string[];
-    if (followedLegislators.includes(id)) {
-      updated = followedLegislators.filter(item => item !== id);
-    } else {
-      updated = [...followedLegislators, id];
-    }
-    setFollowedLegislators(updated);
-    localStorage.setItem("capitol_followed_legislators", JSON.stringify(updated));
+    setFollowedLegislators((prev) => {
+      const updated = prev.includes(id)
+        ? prev.filter((item) => item !== id)
+        : Array.from(new Set([...prev, id])).slice(0, 100);
+      try {
+        localStorage.setItem(FOLLOWED_STORAGE_KEY, JSON.stringify(updated));
+      } catch {
+        // Ignore storage errors
+      }
+      if (user) {
+        updateFollowedLegislators(updated);
+      }
+      return updated;
+    });
   };
 
   async function loadAccomplishments() {
@@ -145,15 +220,13 @@ export default function App() {
           return;
         }
       }
-      // If server response is empty or failed, fetch most recently pulled baseline from Firestore/localStorage
       const fbBaseline = await getFirebaseBaseline<Accomplishment>("accomplishments");
       if (fbBaseline && fbBaseline.length > 0) {
         setAccomplishments(fbBaseline);
         setIsLive(true);
       }
-    } catch (err) {
-      console.warn("Accomplishments load notice, checking most recently pulled baseline:", err);
-      const fbBaseline = await getFirebaseBaseline<Accomplishment>("accomplishments");
+    } catch {
+      const fbBaseline = await getFirebaseBaseline<Accomplishment>("accomplishments").catch(() => null);
       if (fbBaseline && fbBaseline.length > 0) {
         setAccomplishments(fbBaseline);
         setIsLive(true);
@@ -187,9 +260,8 @@ export default function App() {
       if (fbBaseline && fbBaseline.length > 0) {
         setSessions(fbBaseline);
       }
-    } catch (err) {
-      console.warn("Sessions load notice, checking most recently pulled baseline:", err);
-      const fbBaseline = await getFirebaseBaseline<LegislativeSession>("sessions");
+    } catch {
+      const fbBaseline = await getFirebaseBaseline<LegislativeSession>("sessions").catch(() => null);
       if (fbBaseline && fbBaseline.length > 0) {
         setSessions(fbBaseline);
       }
@@ -222,9 +294,8 @@ export default function App() {
       if (fbBaseline && fbBaseline.length > 0) {
         setVotes(fbBaseline);
       }
-    } catch (err) {
-      console.warn("Votes load notice, checking most recently pulled baseline:", err);
-      const fbBaseline = await getFirebaseBaseline<RollCallVote>("votes");
+    } catch {
+      const fbBaseline = await getFirebaseBaseline<RollCallVote>("votes").catch(() => null);
       if (fbBaseline && fbBaseline.length > 0) {
         setVotes(fbBaseline);
       }
@@ -240,6 +311,9 @@ export default function App() {
           <MySquadDashboard
             followedLegislators={followedLegislators}
             toggleFollowLegislator={toggleFollowLegislator}
+            onSelectBill={setSelectedBillId}
+            onAskAi={handleAskAi}
+            onNavigateToTab={setActiveTab}
           />
         );
       case "dashboard":
@@ -256,10 +330,18 @@ export default function App() {
             selectedLocalState={selectedLocalState}
             onNavigateToTab={setActiveTab}
             onStateChange={handleStateChange}
+            sessions={sessions}
+            votes={votes}
+            onAskAi={handleAskAi}
           />
         );
       case "bills":
-        return <PlainLanguageDirectory onSelectBill={setSelectedBillId} />;
+        return (
+          <PlainLanguageDirectory
+            onSelectBill={setSelectedBillId}
+            onAskAi={handleAskAi}
+          />
+        );
       case "state-briefing":
         return (
           <StateBriefing
@@ -267,6 +349,7 @@ export default function App() {
             toggleFollowLegislator={toggleFollowLegislator}
             selectedLocalState={selectedLocalState}
             onStateChange={handleStateChange}
+            onAskAi={handleAskAi}
           />
         );
       case "consensus":
@@ -289,21 +372,31 @@ export default function App() {
                 ? "upcoming-votes"
                 : "completed-votes"
             }
+            onAskAi={handleAskAi}
+            onSelectBill={setSelectedBillId}
           />
         );
       case "chat":
-        return <StandaloneChat />;
+        return (
+          <StandaloneChat
+            initialContext={aiContext}
+            onClearContext={() => setAiContext(null)}
+          />
+        );
       case "voter-info":
         return (
           <VoterInformation
             selectedLocalState={selectedLocalState}
             onStateChange={handleStateChange}
+            followedLegislators={followedLegislators}
+            toggleFollowLegislator={toggleFollowLegislator}
+            onAskAi={handleAskAi}
           />
         );
       default:
         return (
-          <div className="text-center py-20 text-stone-400">
-            View under construction. Use Navigation.
+          <div className="text-center py-20 text-stone-600 font-mono text-xs">
+            Select a section from the broadsheet navigation bar above.
           </div>
         );
     }
@@ -311,59 +404,60 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F9F8F6] font-serif text-stone-900 overflow-x-hidden antialiased select-text">
-      {/* 1. Header Navigation Component */}
-      <Navigation 
-        activeTab={activeTab} 
-        setActiveTab={setActiveTab} 
-        isLive={isLive} 
-        onOpenDiagnostics={() => setShowDiagnostics(true)} 
+      <Navigation
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        isLive={isLive}
+        onOpenDiagnostics={() => setShowDiagnostics(true)}
       />
 
-      {/* 2. Primary Layout Framework (Professional Polish Theme alignment) */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-20">
-        
-        {/* Dynamic Inner View Panel */}
         <div className="animate-fade-in" id="primary-view-container">
           {renderActiveView()}
         </div>
       </main>
 
-      {/* 3. Footer */}
       <footer className="bg-[#1A1A1A] border-t-2 border-[#1A1A1A] shrink-0 py-6 text-stone-400 mt-auto font-serif">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between text-xs gap-4">
           <div className="flex items-center space-x-2.5">
             <div className="p-1.5 bg-stone-800 text-amber-400 border border-stone-700">
-              <Landmark className="h-4 w-4" />
+              <Landmark className="h-4 w-4" aria-hidden="true" />
             </div>
             <div>
-              <span className="font-masthead font-bold text-stone-200 text-sm tracking-wide">The Citizens Sentinel</span>
-              <p className="text-[11px] text-stone-400 font-serif italic">The Non-Partisan Watchdog for the 119th Congress</p>
+              <span className="font-masthead font-bold text-stone-200 text-sm tracking-wide">
+                The Citizens Sentinel
+              </span>
+              <p className="text-[11px] text-stone-400 font-serif italic">
+                The Non-Partisan Watchdog for the 119th Congress
+              </p>
             </div>
           </div>
-          
+
           <div className="flex items-center gap-4 text-xs font-mono text-stone-400">
             <span>Non-Partisan Public Service</span>
             <span aria-hidden="true">·</span>
-            <a href="https://www.congress.gov" target="_blank" rel="noreferrer" className="flex items-center gap-1 hover:text-white transition-colors">
-              Official Congress.gov <ArrowUpRight className="h-3 w-3" />
+            <a
+              href="https://www.congress.gov"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1 hover:text-white transition-colors"
+            >
+              Official Congress.gov <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
             </a>
           </div>
         </div>
       </footer>
 
-      {/* 4. Overlay detail analysis (Plain translation dialog + policy assistant) */}
       {selectedBillId && (
         <BillDetailModal
           billId={selectedBillId}
           onClose={() => setSelectedBillId(null)}
+          onAskAi={handleAskAi}
         />
       )}
 
-      {/* 5. API Key Verification & System Diagnostics Dialog */}
       {showDiagnostics && (
-        <ApiDiagnosticsModal
-          onClose={() => setShowDiagnostics(false)}
-        />
+        <ApiDiagnosticsModal onClose={() => setShowDiagnostics(false)} />
       )}
     </div>
   );

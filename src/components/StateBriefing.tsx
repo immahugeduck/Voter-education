@@ -8,7 +8,7 @@ import {
   RefreshCw,
   Database,
 } from 'lucide-react';
-import { Accomplishment, RollCallVote } from '../types';
+import { Accomplishment, AiInquiryContext, RollCallVote } from '../types';
 import {
   getFirebaseBaseline,
   getLastPulledLocalSnapshot,
@@ -24,6 +24,7 @@ interface StateBriefingProps {
   toggleFollowLegislator: (id: string) => void;
   selectedLocalState: string;
   onStateChange: (stateCode: string) => void;
+  onAskAi?: (ctx: AiInquiryContext) => void;
 }
 
 type BriefingTab = 'map' | 'scorecards' | 'matchmaker';
@@ -33,6 +34,7 @@ export const StateBriefing: React.FC<StateBriefingProps> = ({
   toggleFollowLegislator,
   selectedLocalState,
   onStateChange,
+  onAskAi,
 }) => {
   const [activeTab, setActiveTab] = useState<BriefingTab>('map');
   const [legislators, setLegislators] = useState<LegislatorWithDistrict[]>([]);
@@ -302,6 +304,7 @@ export const StateBriefing: React.FC<StateBriefingProps> = ({
                 toggleFollowLegislator={toggleFollowLegislator}
                 initialFocusLegislatorId={focusedLegislatorId}
                 filterBySelectedStateInitially={filterScorecardsToState}
+                onAskAi={onAskAi}
               />
             </div>
           )}

@@ -37,12 +37,21 @@ service cloud.firestore {
     // 3. Entity Validation Blueprints (strict key allowlists, types, and size bounds)
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'email']) &&
-             data.keys().hasOnly(['uid', 'email', 'displayName', 'address', 'state', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['uid', 'email', 'displayName', 'address', 'state', 'followedLegislators', 'createdAt', 'updatedAt']) &&
              data.uid is string && data.uid == request.auth.uid && data.uid.size() >= 1 && data.uid.size() <= 128 &&
              data.email is string && data.email.size() <= 256 && data.email == request.auth.token.email &&
              (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 256)) &&
              (!('address' in data) || (data.address is string && data.address.size() <= 512)) &&
              (!('state' in data) || (data.state is string && data.state.size() <= 10)) &&
+             (!('followedLegislators' in data) || (
+               data.followedLegislators is list &&
+               data.followedLegislators.size() <= 100 &&
+               (data.followedLegislators.size() == 0 || (
+                 data.followedLegislators[0] is string &&
+                 data.followedLegislators[0].size() >= 1 &&
+                 data.followedLegislators[0].size() <= 128
+               ))
+             )) &&
              (!('createdAt' in data) || data.createdAt is timestamp) &&
              (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
@@ -97,7 +106,7 @@ service cloud.firestore {
                        incoming().uid == existing().uid &&
                        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
                        incoming().updatedAt == request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'address', 'state', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'address', 'state', 'followedLegislators', 'updatedAt']);
       allow delete: if false;
     }
 

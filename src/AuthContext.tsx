@@ -1,15 +1,32 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { User, signInWithPopup, GoogleAuthProvider, signOut as firebaseSignOut } from 'firebase/auth';
-import { auth, db } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { UserProfile } from './types';
+
+function sanitizeFollowedLegislators(ids: unknown): string[] {
+  if (!Array.isArray(ids)) return [];
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const raw of ids) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim().slice(0, 128);
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    clean.push(trimmed);
+    if (clean.length >= 100) break;
+  }
+  return clean;
+}
 
 interface AuthContextType {
   user: User | null;
   loading: boolean;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
-  userProfile: any | null;
+  userProfile: UserProfile | null;
   updateLocation: (state: string, address: string) => Promise<void>;
+  updateFollowedLegislators: (legislatorIds: string[]) => Promise<boolean>;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -18,14 +35,15 @@ const AuthContext = createContext<AuthContextType>({
   signInWithGoogle: async () => {},
   signOut: async () => {},
   userProfile: null,
-  updateLocation: async () => {}
+  updateLocation: async () => {},
+  updateFollowedLegislators: async () => false
 });
 
 export const useAuth = () => useContext(AuthContext);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
-  const [userProfile, setUserProfile] = useState<any | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -33,22 +51,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(currentUser);
       try {
         if (currentUser) {
-          // Fetch or create user profile in Firestore
+          const userPath = `users/${currentUser.uid}`;
           const userRef = doc(db, 'users', currentUser.uid);
           const userSnap = await getDoc(userRef);
           if (userSnap.exists()) {
-            setUserProfile(userSnap.data());
+            const raw = userSnap.data() as UserProfile;
+            setUserProfile({
+              ...raw,
+              followedLegislators: sanitizeFollowedLegislators(raw.followedLegislators)
+            });
           } else {
-            const newProfile = {
+            let localFollows: string[] = [];
+            try {
+              const saved = localStorage.getItem('capitol_followed_legislators');
+              if (saved) localFollows = sanitizeFollowedLegislators(JSON.parse(saved));
+            } catch {
+              localFollows = [];
+            }
+
+            const newProfile: UserProfile = {
               uid: currentUser.uid,
-              email: currentUser.email || '',
-              displayName: currentUser.displayName || '',
+              email: (currentUser.email || '').slice(0, 256),
+              displayName: (currentUser.displayName || '').slice(0, 256),
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
               state: '',
-              address: ''
+              address: '',
+              followedLegislators: localFollows
             };
-            await setDoc(userRef, newProfile);
+            try {
+              await setDoc(userRef, newProfile);
+            } catch (writeErr) {
+              try {
+                handleFirestoreError(writeErr, OperationType.CREATE, userPath);
+              } catch {
+                // Handled gracefully with local fallback state
+              }
+            }
             setUserProfile(newProfile);
           }
         } else {
@@ -62,7 +101,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             email: currentUser.email || '',
             displayName: currentUser.displayName || '',
             state: '',
-            address: ''
+            address: '',
+            followedLegislators: []
           });
         }
       } finally {
@@ -90,30 +130,85 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const updateLocation = async (state: string, address: string) => {
+  const updateLocation = useCallback(async (state: string, address: string) => {
     if (!user) return;
-    setUserProfile((prev: any) => ({ ...prev, state, address }));
+    const safeState = state.slice(0, 10);
+    const safeAddress = address.slice(0, 512);
+    setUserProfile((prev) => (prev ? { ...prev, state: safeState, address: safeAddress } : prev));
+    const userPath = `users/${user.uid}`;
     try {
       const userRef = doc(db, 'users', user.uid);
       await setDoc(
         userRef,
         {
           uid: user.uid,
-          email: user.email || '',
-          state: state.slice(0, 10),
-          address: address.slice(0, 512),
+          email: (user.email || '').slice(0, 256),
+          state: safeState,
+          address: safeAddress,
           updatedAt: serverTimestamp()
         },
         { merge: true }
       );
     } catch (err) {
-      console.warn('Firestore location update notice:', err);
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, userPath);
+      } catch {
+        // Non-fatal fallback
+      }
     }
-  };
+  }, [user]);
+
+  const updateFollowedLegislators = useCallback(async (legislatorIds: string[]): Promise<boolean> => {
+    if (!user) return false;
+    const bounded = sanitizeFollowedLegislators(legislatorIds);
+    setUserProfile((prev) =>
+      prev
+        ? { ...prev, followedLegislators: bounded }
+        : {
+            uid: user.uid,
+            email: user.email || '',
+            displayName: user.displayName || '',
+            followedLegislators: bounded
+          }
+    );
+    const userPath = `users/${user.uid}`;
+    try {
+      const userRef = doc(db, 'users', user.uid);
+      await setDoc(
+        userRef,
+        {
+          uid: user.uid,
+          email: (user.email || '').slice(0, 256),
+          followedLegislators: bounded,
+          updatedAt: serverTimestamp()
+        },
+        { merge: true }
+      );
+      return true;
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, userPath);
+      } catch {
+        // Non-fatal fallback: localStorage remains authoritative until connectivity returns
+      }
+      return false;
+    }
+  }, [user]);
 
   return (
-    <AuthContext.Provider value={{ user, loading, signInWithGoogle, signOut, userProfile, updateLocation }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        signInWithGoogle,
+        signOut,
+        userProfile,
+        updateLocation,
+        updateFollowedLegislators
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
 };
+

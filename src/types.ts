@@ -153,3 +153,26 @@ export interface KeyIssue {
   latestMovement: string;
 }
 
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName?: string;
+  address?: string;
+  state?: string;
+  followedLegislators?: string[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AiInquiryContext {
+  kind: 'bill' | 'legislator' | 'vote' | 'alert' | 'session';
+  id: string;
+  title: string;
+  subtitle?: string;
+  summary?: string;
+  status?: string;
+  category?: string;
+  suggestedPrompts?: string[];
+  copyText?: string;
+  raw?: Record<string, unknown>;
+}

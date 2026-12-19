@@ -13,8 +13,12 @@ import {
   Landmark,
   FileText,
   Users,
+  MessageSquare,
+  Copy,
+  Check,
 } from 'lucide-react';
-import { RollCallVote } from '../../types';
+import { AiInquiryContext, RollCallVote } from '../../types';
+import { buildLegislatorAiContext } from '../../utils/aiContextBuilders';
 import {
   LegislatorWithDistrict,
   STATE_NAMES,
@@ -33,6 +37,7 @@ interface LegislatorScorecardPanelProps {
   toggleFollowLegislator: (id: string) => void;
   initialFocusLegislatorId?: string | null;
   filterBySelectedStateInitially?: boolean;
+  onAskAi?: (ctx: AiInquiryContext) => void;
 }
 
 const PAGE_SIZE = 12;
@@ -45,7 +50,9 @@ export const LegislatorScorecardPanel: React.FC<LegislatorScorecardPanelProps> =
   toggleFollowLegislator,
   initialFocusLegislatorId,
   filterBySelectedStateInitially = false,
+  onAskAi,
 }) => {
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [chamberFilter, setChamberFilter] = useState<'All' | 'Senate' | 'House'>('All');
   const [partyFilter, setPartyFilter] = useState<'All' | 'D' | 'R' | 'I'>('All');
@@ -227,7 +234,7 @@ export const LegislatorScorecardPanel: React.FC<LegislatorScorecardPanelProps> =
               type="button"
               onClick={() => toggleFollowLegislator(leg.id)}
               aria-pressed={isFollowed}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono uppercase tracking-wider border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A1A1A] ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono uppercase tracking-wider border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A1A1A] ${
                 isFollowed
                   ? 'bg-[#1A1A1A] text-[#FBF9F5] border-[#1A1A1A]'
                   : 'bg-[#FAF7F0] text-[#1A1A1A] border-[#1A1A1A] hover:bg-stone-200'
@@ -238,6 +245,35 @@ export const LegislatorScorecardPanel: React.FC<LegislatorScorecardPanelProps> =
                 aria-hidden="true"
               />
               <span>{isFollowed ? 'Following' : 'Follow'}</span>
+            </button>
+            {onAskAi && (
+              <button
+                type="button"
+                onClick={() => onAskAi(buildLegislatorAiContext(leg))}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono uppercase tracking-wider border border-[#1A1A1A] bg-[#FBF9F5] text-[#1A1A1A] hover:bg-stone-200 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+              >
+                <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Ask AI</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const ctx = buildLegislatorAiContext(leg);
+                if (ctx.copyText && navigator.clipboard) {
+                  navigator.clipboard.writeText(ctx.copyText).catch(() => {});
+                  setCopiedId(leg.id);
+                  setTimeout(() => setCopiedId((prev) => (prev === leg.id ? null : prev)), 2000);
+                }
+              }}
+              aria-label={`Copy profile for ${leg.name}`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-mono uppercase tracking-wider border border-stone-500 bg-[#FAF7F0] text-[#1A1A1A] hover:border-[#1A1A1A] hover:bg-stone-200 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            >
+              {copiedId === leg.id ? (
+                <Check className="w-3.5 h-3.5 text-emerald-800" aria-hidden="true" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
             </button>
             <a
               href={bioguideUrl}

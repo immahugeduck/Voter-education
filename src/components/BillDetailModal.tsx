@@ -1,54 +1,44 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import {
   X,
   AlertTriangle,
   CheckCircle,
   Flame,
   DollarSign,
-  Send,
   BookOpen,
   MessageSquare,
   ChevronRight,
-  Loader2,
   Copy,
+  Check,
   RefreshCw,
   Scale,
-  Compass
+  Compass,
 } from "lucide-react";
-import { PendingBillSummary, ChatMessage } from "../types";
+import { AiInquiryContext, PendingBillSummary } from "../types";
 import { parse as parsePartialJson } from "partial-json";
+import { buildSummaryAiContext } from "../utils/aiContextBuilders";
 
 interface BillDetailModalProps {
   billId: string;
   onClose: () => void;
+  onAskAi?: (ctx: AiInquiryContext) => void;
 }
 
-const SUGGESTED_QUESTIONS = [
-  "Who is most affected if this bill passes?",
-  "What are the main constitutional or fiscal concerns?",
-  "What happens next in the legislative process?"
-];
-
-export default function BillDetailModal({ billId, onClose }: BillDetailModalProps) {
+export default function BillDetailModal({
+  billId,
+  onClose,
+  onAskAi,
+}: BillDetailModalProps) {
   const [summary, setSummary] = useState<Partial<PendingBillSummary> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
 
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [inputValue, setInputValue] = useState("");
-  const [aiResponding, setAiResponding] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const chatSectionRef = useRef<HTMLElement>(null);
-  const welcomeInitializedForBill = useRef<string | null>(null);
-
   // Escape-key dismissal
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
+      if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -57,8 +47,6 @@ export default function BillDetailModal({ billId, onClose }: BillDetailModalProp
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    welcomeInitializedForBill.current = null;
-    setMessages([]);
 
     async function loadSummary() {
       try {
@@ -67,7 +55,7 @@ export default function BillDetailModal({ billId, onClose }: BillDetailModalProp
         setSummary({});
 
         const resp = await fetch(`/api/legislation/summarize-stream?id=${encodeURIComponent(billId)}`, {
-          signal: controller.signal
+          signal: controller.signal,
         });
         if (!resp.ok) throw new Error(`Server returned HTTP ${resp.status}`);
         if (!resp.body) throw new Error("No response body");
@@ -102,21 +90,25 @@ export default function BillDetailModal({ billId, onClose }: BillDetailModalProp
                 } catch {
                   // Ignore incomplete partial JSON frames
                 }
-              } catch (e) {
-                console.warn("SSE line notice:", e);
+              } catch {
+                // Ignore malformed SSE line
               }
             }
           }
         }
-      } catch (err: any) {
-        if (active && err?.name !== "AbortError") {
-          console.warn("Bill summarize stream notice:", err);
-          setError(err.message || "Unable to load the bill analysis. Please check your connection and retry.");
+      } catch (err: unknown) {
+        if (active && (!(err instanceof Error) || err.name !== "AbortError")) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Unable to load the bill analysis. Please check your connection and retry."
+          );
         }
       } finally {
         if (active) setLoading(false);
       }
     }
+
     loadSummary();
     return () => {
       active = false;
@@ -124,117 +116,27 @@ export default function BillDetailModal({ billId, onClose }: BillDetailModalProp
     };
   }, [billId, reloadNonce]);
 
-  useEffect(() => {
-    if (messages.length > 1) {
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [messages]);
-
-  useEffect(() => {
-    if (summary && summary.billId && welcomeInitializedForBill.current !== billId) {
-      welcomeInitializedForBill.current = billId;
-      setMessages([
-        {
-          id: "welcome",
-          role: "assistant",
-          content: `Ask any follow-up question about ${summary.billId}${summary.officialTitle ? ` (${summary.officialTitle})` : ""}. I can provide additional statutory context, committee history, state-level impacts, or fiscal details.`,
-          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-        }
-      ]);
-    }
-  }, [billId, summary?.billId, summary?.officialTitle]);
-
-  async function submitQuestion(questionText: string) {
-    const trimmed = questionText.trim();
-    if (!trimmed || aiResponding || !summary) return;
-
-    const userMsg: ChatMessage = {
-      id: Math.random().toString(),
-      role: "user",
-      content: trimmed,
-      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    };
-
-    setMessages(prev => [...prev, userMsg]);
-    setInputValue("");
-    setAiResponding(true);
-
-    try {
-      const resp = await fetch("/api/legislation/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: userMsg.content,
-          billContext: summary
-        })
-      });
-
-      let resJson;
-      try {
-        resJson = await resp.json();
-      } catch {
-        throw new Error("Connection failed");
-      }
-
-      if (!resp.ok) {
-        throw new Error(resJson.error || "Connection failed");
-      }
-
-      const responseMsg: ChatMessage = {
-        id: Math.random().toString(),
-        role: "assistant",
-        content: resJson.response,
-        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-      };
-      setMessages(prev => [...prev, responseMsg]);
-    } catch (err: any) {
-      console.warn("Bill chat query notice:", err);
-      setMessages(prev => [
-        ...prev,
-        {
-          id: Math.random().toString(),
-          role: "assistant",
-          content: err.message || "Unable to reach the research service right now. Please try again in a moment.",
-          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-        }
-      ]);
-    } finally {
-      setAiResponding(false);
-    }
-  }
-
-  async function handleSendMessage(e: React.FormEvent) {
-    e.preventDefault();
-    await submitQuestion(inputValue);
-  }
-
   const handleCopyMarkdown = () => {
-    if (!summary) return;
+    if (!summary || !navigator.clipboard) return;
+    const ctx = buildSummaryAiContext(billId, summary);
+    if (ctx.copyText) {
+      navigator.clipboard.writeText(ctx.copyText).catch(() => {});
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
 
-    let md = `# ${summary.billId || billId} — ${summary.officialTitle || ""}\n\n`;
-    md += `**Status:** ${summary.status || ""}\n`;
-    md += `**Sponsor:** ${summary.sponsorName || ""} (${summary.sponsorPartyChamber || ""})\n\n`;
-    md += `## Unbiased Summary\n${summary.plainSummary || ""}\n\n`;
-    if (summary.backgroundContext) {
-      md += `## Background & Legislative Context\n${summary.backgroundContext}\n\n`;
+  const handleAskInSentinelAi = (customFirstPrompt?: string) => {
+    if (!onAskAi || !summary) return;
+    const ctx = buildSummaryAiContext(billId, summary);
+    if (customFirstPrompt) {
+      ctx.suggestedPrompts = [
+        customFirstPrompt,
+        ...(ctx.suggestedPrompts || []).filter((p) => p !== customFirstPrompt),
+      ];
     }
-    md += `## Key Provisions\n`;
-    (summary.keyProvisions || []).forEach(p => (md += `- ${p}\n`));
-    if (summary.potentialOutcomes && summary.potentialOutcomes.length > 0) {
-      md += `\n## Potential Outcomes & Scenarios\n`;
-      summary.potentialOutcomes.forEach(o => (md += `- ${o}\n`));
-    }
-    md += `\n## Pros (Arguments For)\n`;
-    (summary.pros || []).forEach(p => (md += `- ${p}\n`));
-    md += `\n## Cons (Arguments Against)\n`;
-    (summary.cons || []).forEach(c => (md += `- ${c}\n`));
-    if (summary.financialImpact) {
-      md += `\n## Fiscal & CBO Impact\n${summary.financialImpact}\n`;
-    }
-
-    navigator.clipboard.writeText(md);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    onClose();
+    onAskAi(ctx);
   };
 
   return (
@@ -253,41 +155,50 @@ export default function BillDetailModal({ billId, onClose }: BillDetailModalProp
         id="bill-modal-container"
       >
         {/* Header */}
-        <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-[#F5F2EA] border-b-2 border-[#1A1A1A] flex items-center justify-between gap-2">
+        <div className="px-4 sm:px-6 py-3.5 bg-[#F5F2EA] border-b-2 border-[#1A1A1A] flex items-center justify-between gap-2">
           <div className="flex items-center flex-wrap gap-2 min-w-0">
-            <span id="bill-modal-title" className="px-2.5 py-1 text-xs font-mono font-bold bg-[#1A1A1A] text-[#FBF9F5]">
+            <span
+              id="bill-modal-title"
+              className="px-2.5 py-1 text-xs font-mono font-bold bg-[#1A1A1A] text-[#FBF9F5]"
+            >
               {billId}
             </span>
-            <span className="sepia-stamp text-[9px] hidden sm:inline-flex">
-              ★ UNBIASED LEGISLATIVE BRIEFING ★
+            <span className="text-[11px] font-mono uppercase tracking-wider text-stone-700 hidden sm:inline">
+              Non-Partisan Legislative Briefing
             </span>
           </div>
+
           <div className="flex items-center gap-2 shrink-0">
             {!loading && summary && (
               <>
                 <button
                   type="button"
-                  onClick={() => chatSectionRef.current?.scrollIntoView({ behavior: "smooth" })}
-                  className="px-2.5 sm:px-3 py-1.5 bg-[#FAF7F0] text-[#1A1A1A] border border-[#1A1A1A] hover:bg-stone-200 text-[10px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
-                >
-                  <MessageSquare className="h-3 w-3" aria-hidden="true" />
-                  <span>Ask AI</span>
-                </button>
-                <button
-                  type="button"
                   onClick={handleCopyMarkdown}
-                  className="px-2.5 sm:px-3 py-1.5 bg-[#1A1A1A] text-[#FBF9F5] hover:bg-stone-800 text-[10px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                  className="px-2.5 sm:px-3 py-1.5 bg-[#FAF7F0] text-[#1A1A1A] border border-[#1A1A1A] hover:bg-stone-200 text-[11px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
                 >
                   {copied ? (
-                    <span className="text-amber-400">Copied!</span>
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
+                      <span>Copied</span>
+                    </>
                   ) : (
                     <>
-                      <Copy className="h-3 w-3" aria-hidden="true" />
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                       <span className="hidden sm:inline">Copy Brief</span>
                       <span className="sm:hidden">Copy</span>
                     </>
                   )}
                 </button>
+                {onAskAi && (
+                  <button
+                    type="button"
+                    onClick={() => handleAskInSentinelAi()}
+                    className="px-2.5 sm:px-3 py-1.5 bg-[#1A1A1A] text-[#FBF9F5] hover:bg-stone-800 text-[11px] font-mono font-bold uppercase tracking-wider transition-colors cursor-pointer inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Ask in Sentinel AI</span>
+                  </button>
+                )}
               </>
             )}
             <button
@@ -302,36 +213,37 @@ export default function BillDetailModal({ billId, onClose }: BillDetailModalProp
           </div>
         </div>
 
-        {/* Single Unified Scrollable Body: Unbiased Summary + Context + Outcomes + Pros/Cons + Follow-Up AI Chat */}
+        {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6" id="bill-modal-body">
           {loading && (
-            <div className="space-y-6 animate-pulse font-mono" role="status" aria-live="polite">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-[#F5F2EA] p-4 border border-[#1A1A1A]">
-                <div className="h-10 bg-stone-300 rounded-none"></div>
-                <div className="h-10 bg-stone-300 rounded-none"></div>
-                <div className="h-10 bg-stone-300 rounded-none"></div>
-                <div className="h-10 bg-stone-300 rounded-none"></div>
+            <div className="space-y-4 font-mono" role="status" aria-live="polite">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-[#F5F2EA] p-4 border border-[#1A1A1A]">
+                <div className="h-10 bg-stone-300" />
+                <div className="h-10 bg-stone-300" />
+                <div className="h-10 bg-stone-300" />
               </div>
-              <div className="space-y-2">
-                <div className="h-4 bg-stone-300 w-1/4 rounded-none"></div>
-                <div className="h-28 bg-[#F5F2EA] border border-[#1A1A1A] rounded-none p-4"></div>
-              </div>
+              <p className="text-xs text-stone-700 uppercase tracking-wider text-center py-6">
+                Compiling plain-language legislative summary for {billId}...
+              </p>
             </div>
           )}
 
           {error && (
-            <div role="alert" className="p-4 bg-rose-100 border-2 border-rose-900 flex items-start justify-between gap-3 text-rose-950 font-serif">
-              <div className="flex items-start space-x-3">
+            <div
+              role="alert"
+              className="p-4 bg-rose-50 border-2 border-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-950 font-serif"
+            >
+              <div className="flex items-start gap-3">
                 <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-rose-800" aria-hidden="true" />
                 <div>
-                  <h4 className="font-headline font-bold text-sm">Unable to Load Bill Briefing</h4>
+                  <h2 className="font-headline font-bold text-sm">Unable to Load Bill Briefing</h2>
                   <p className="text-xs text-rose-900 mt-1">{error}</p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setReloadNonce(n => n + 1)}
-                className="inline-flex items-center gap-1.5 text-xs bg-rose-900 text-white px-3 py-1.5 font-mono font-bold uppercase cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="inline-flex items-center gap-1.5 text-xs bg-rose-900 text-[#FBF9F5] px-3.5 py-2 font-mono font-bold uppercase cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Retry</span>
@@ -341,12 +253,12 @@ export default function BillDetailModal({ billId, onClose }: BillDetailModalProp
 
           {!loading && !error && summary && (
             <div className="space-y-6 font-serif">
-              {/* Title & Core Digest */}
+              {/* Title & One-Liner */}
               <div className="border-b-2 border-[#1A1A1A] pb-4 space-y-2">
-                <span className="sepia-stamp-emerald text-[9px]">
-                  NON-PARTISAN CONGRESSIONAL BRIEF
-                </span>
-                <h2 className="text-lg sm:text-2xl font-headline font-black text-[#1A1A1A] leading-tight mt-1">
+                <p className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-900">
+                  119th Congress Plain-Language Record
+                </p>
+                <h2 className="text-xl sm:text-2xl font-headline font-black text-[#1A1A1A] leading-tight">
                   {summary.officialTitle || `Legislation ${billId}`}
                 </h2>
                 {summary.oneLiner && (
@@ -359,19 +271,19 @@ export default function BillDetailModal({ billId, onClose }: BillDetailModalProp
               {/* Metadata Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-[#F5F2EA] p-4 border-2 border-[#1A1A1A] font-mono">
                 <div>
-                  <span className="text-stone-600 text-[10px] font-bold block uppercase">PRIMARY SPONSOR</span>
+                  <span className="text-stone-600 text-[10px] font-bold block uppercase">Primary Sponsor</span>
                   <span className="text-xs font-bold text-[#1A1A1A] mt-0.5 block">
                     {summary.sponsorName || "119th Congress Sponsor"}
                   </span>
                 </div>
                 <div>
-                  <span className="text-stone-600 text-[10px] font-bold block uppercase">CHAMBER &amp; PARTY</span>
-                  <span className="text-xs font-bold text-[#1A1A1A] mt-0.5 bg-stone-300 px-2 py-0.5 inline-block">
+                  <span className="text-stone-600 text-[10px] font-bold block uppercase">Chamber &amp; Party</span>
+                  <span className="text-xs font-bold text-[#1A1A1A] mt-0.5 block">
                     {summary.sponsorPartyChamber || "119th Congress"}
                   </span>
                 </div>
                 <div>
-                  <span className="text-stone-600 text-[10px] font-bold block uppercase">CURRENT STATUS</span>
+                  <span className="text-stone-600 text-[10px] font-bold block uppercase">Current Status</span>
                   <span className="text-xs font-bold text-emerald-900 mt-0.5 block">
                     {summary.status || "Active Consideration"}
                   </span>
@@ -379,25 +291,27 @@ export default function BillDetailModal({ billId, onClose }: BillDetailModalProp
               </div>
 
               {/* Unbiased Summary */}
-              <section className="space-y-2" aria-labelledby="unbiased-summary-heading">
-                <h3
-                  id="unbiased-summary-heading"
-                  className="text-xs font-headline font-black text-[#1A1A1A] uppercase tracking-wider flex items-center gap-2 border-b border-stone-300 pb-1"
-                >
-                  <BookOpen className="h-4 w-4 text-[#1A1A1A]" aria-hidden="true" />
-                  <span>Unbiased Summary</span>
-                </h3>
-                <div className="text-sm font-serif text-[#1A1A1A] leading-relaxed bg-[#F5F2EA] p-4 border border-[#1A1A1A]">
-                  {summary.plainSummary}
-                </div>
-              </section>
+              {summary.plainSummary && (
+                <section className="space-y-2" aria-labelledby="unbiased-summary-heading">
+                  <h3
+                    id="unbiased-summary-heading"
+                    className="text-xs font-mono font-bold text-[#1A1A1A] uppercase tracking-wider flex items-center gap-2 border-b border-stone-300 pb-1"
+                  >
+                    <BookOpen className="h-4 w-4 text-[#1A1A1A]" aria-hidden="true" />
+                    <span>Unbiased Summary</span>
+                  </h3>
+                  <div className="text-sm font-serif text-[#1A1A1A] leading-relaxed bg-[#F5F2EA] p-4 border border-[#1A1A1A]">
+                    {summary.plainSummary}
+                  </div>
+                </section>
+              )}
 
               {/* Background & Legislative Context */}
               {summary.backgroundContext && (
                 <section className="space-y-2" aria-labelledby="background-context-heading">
                   <h3
                     id="background-context-heading"
-                    className="text-xs font-headline font-black text-[#1A1A1A] uppercase tracking-wider flex items-center gap-2 border-b border-stone-300 pb-1"
+                    className="text-xs font-mono font-bold text-[#1A1A1A] uppercase tracking-wider flex items-center gap-2 border-b border-stone-300 pb-1"
                   >
                     <Compass className="h-4 w-4 text-[#1A1A1A]" aria-hidden="true" />
                     <span>Background &amp; Legislative Context</span>
@@ -413,12 +327,12 @@ export default function BillDetailModal({ billId, onClose }: BillDetailModalProp
                 <section className="space-y-3" aria-labelledby="key-provisions-heading">
                   <h3
                     id="key-provisions-heading"
-                    className="text-xs font-headline font-black text-[#1A1A1A] uppercase tracking-wider flex items-center gap-2 border-b border-stone-300 pb-1"
+                    className="text-xs font-mono font-bold text-[#1A1A1A] uppercase tracking-wider flex items-center gap-2 border-b border-stone-300 pb-1"
                   >
                     <ChevronRight className="h-4 w-4 text-[#1A1A1A]" aria-hidden="true" />
                     <span>What the Bill Does (Key Provisions)</span>
                   </h3>
-                  <ul className="grid grid-cols-1 gap-2.5 font-serif text-xs">
+                  <ul className="grid grid-cols-1 gap-2.5 text-xs sm:text-sm">
                     {(summary.keyProvisions || []).map((prov, i) => (
                       <li key={i} className="flex gap-2.5 p-3 bg-[#F5F2EA] border border-[#1A1A1A]">
                         <CheckCircle className="h-4 w-4 text-emerald-800 shrink-0 mt-0.5" aria-hidden="true" />
@@ -429,20 +343,22 @@ export default function BillDetailModal({ billId, onClose }: BillDetailModalProp
                 </section>
               )}
 
-              {/* Potential Outcomes & Scenarios */}
+              {/* Potential Outcomes */}
               {summary.potentialOutcomes && summary.potentialOutcomes.length > 0 && (
                 <section className="space-y-3" aria-labelledby="potential-outcomes-heading">
                   <h3
                     id="potential-outcomes-heading"
-                    className="text-xs font-headline font-black text-[#1A1A1A] uppercase tracking-wider flex items-center gap-2 border-b border-stone-300 pb-1"
+                    className="text-xs font-mono font-bold text-[#1A1A1A] uppercase tracking-wider flex items-center gap-2 border-b border-stone-300 pb-1"
                   >
                     <Scale className="h-4 w-4 text-[#1A1A1A]" aria-hidden="true" />
                     <span>Potential Outcomes &amp; Real-World Impact</span>
                   </h3>
-                  <ul className="grid grid-cols-1 gap-2.5 font-serif text-xs">
+                  <ul className="grid grid-cols-1 gap-2.5 text-xs sm:text-sm">
                     {summary.potentialOutcomes.map((outcome, i) => (
                       <li key={i} className="flex gap-2.5 p-3 bg-[#F5F2EA] border border-[#1A1A1A]">
-                        <span className="font-mono font-bold text-[#1A1A1A] shrink-0">0{i + 1}.</span>
+                        <span className="font-mono font-bold text-[#1A1A1A] shrink-0 tabular-nums">
+                          0{i + 1}.
+                        </span>
                         <span className="text-stone-900 leading-relaxed">{outcome}</span>
                       </li>
                     ))}
@@ -452,8 +368,8 @@ export default function BillDetailModal({ billId, onClose }: BillDetailModalProp
 
               {/* Pros & Cons */}
               <section aria-label="Arguments for and against" className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-                <div className="bg-[#F5F2EA] border-2 border-emerald-900 p-4 space-y-2.5 font-serif">
-                  <h4 className="font-headline font-black text-xs text-emerald-950 uppercase tracking-wider flex items-center gap-2 border-b border-emerald-900/30 pb-1">
+                <div className="bg-[#F5F2EA] border-2 border-emerald-900 p-4 space-y-2.5">
+                  <h4 className="font-mono font-bold text-xs text-emerald-950 uppercase tracking-wider flex items-center gap-2 border-b border-emerald-900/30 pb-1">
                     <CheckCircle className="h-4 w-4 text-emerald-800" aria-hidden="true" />
                     <span>Pros (Supporters&rsquo; Case)</span>
                   </h4>
@@ -467,8 +383,8 @@ export default function BillDetailModal({ billId, onClose }: BillDetailModalProp
                   </ul>
                 </div>
 
-                <div className="bg-[#F5F2EA] border-2 border-rose-900 p-4 space-y-2.5 font-serif">
-                  <h4 className="font-headline font-black text-xs text-rose-950 uppercase tracking-wider flex items-center gap-2 border-b border-rose-900/30 pb-1">
+                <div className="bg-[#F5F2EA] border-2 border-rose-900 p-4 space-y-2.5">
+                  <h4 className="font-mono font-bold text-xs text-rose-950 uppercase tracking-wider flex items-center gap-2 border-b border-rose-900/30 pb-1">
                     <Flame className="h-4 w-4 text-rose-800" aria-hidden="true" />
                     <span>Cons (Critics&rsquo; Concerns)</span>
                   </h4>
@@ -485,114 +401,70 @@ export default function BillDetailModal({ billId, onClose }: BillDetailModalProp
 
               {/* Fiscal & CBO Impact */}
               {summary.financialImpact && (
-                <section className="bg-[#F5F2EA] border-2 border-[#1A1A1A] p-4 space-y-2 font-serif" aria-labelledby="fiscal-outlook-heading">
+                <section
+                  className="bg-[#F5F2EA] border-2 border-[#1A1A1A] p-4 space-y-2"
+                  aria-labelledby="fiscal-outlook-heading"
+                >
                   <h4
                     id="fiscal-outlook-heading"
-                    className="font-headline font-bold text-xs text-[#1A1A1A] uppercase tracking-wider flex items-center gap-1.5"
+                    className="font-mono font-bold text-xs text-[#1A1A1A] uppercase tracking-wider flex items-center gap-1.5"
                   >
                     <DollarSign className="h-4 w-4" aria-hidden="true" />
                     <span>Fiscal &amp; Budgetary Outlook (CBO Context)</span>
                   </h4>
-                  <p className="text-xs text-stone-800 leading-relaxed">
+                  <p className="text-xs sm:text-sm text-stone-800 leading-relaxed">
                     {summary.financialImpact}
                   </p>
                 </section>
               )}
 
-              {/* Integrated Follow-Up AI Q&A Section */}
+              {/* Unified Sentinel AI Handoff Footer */}
               <section
-                ref={chatSectionRef}
-                aria-labelledby="bill-qa-heading"
-                className="pt-4 border-t-2 border-[#1A1A1A] space-y-3"
+                aria-labelledby="bill-ai-handoff-heading"
+                className="bg-[#1A1A1A] text-[#FBF9F5] p-5 border-2 border-[#1A1A1A] space-y-3"
               >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3
-                      id="bill-qa-heading"
-                      className="text-sm font-headline font-black text-[#1A1A1A] uppercase tracking-wider flex items-center gap-2"
+                      id="bill-ai-handoff-heading"
+                      className="text-sm font-headline font-black uppercase tracking-wider flex items-center gap-2"
                     >
-                      <MessageSquare className="h-4 w-4 text-[#1A1A1A]" aria-hidden="true" />
-                      <span>Ask AI About {summary.billId || billId}</span>
+                      <MessageSquare className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                      <span>Have Questions About {summary.billId || billId}?</span>
                     </h3>
-                    <p className="text-xs text-stone-600 mt-0.5">
-                      Ask follow-up questions about specific clauses, amendments, affected groups, or voting dynamics.
+                    <p className="text-xs text-stone-300 font-serif mt-1">
+                      Open this bill directly in the unified Sentinel AI tab or copy the complete brief to your clipboard.
                     </p>
                   </div>
-                </div>
-
-                {/* Quick question chips */}
-                <div className="flex flex-wrap gap-1.5">
-                  {SUGGESTED_QUESTIONS.map((q) => (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
-                      key={q}
                       type="button"
-                      disabled={aiResponding}
-                      onClick={() => submitQuestion(q)}
-                      className="px-2.5 py-1 text-[11px] font-mono bg-[#F5F2EA] hover:bg-stone-200 border border-stone-400 text-[#1A1A1A] transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                      onClick={handleCopyMarkdown}
+                      className="px-3.5 py-2 bg-stone-800 hover:bg-stone-700 text-[#FBF9F5] border border-stone-600 text-xs font-mono font-bold uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                     >
-                      {q}
+                      {copied ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                          <span>Copied Brief</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Copy Brief</span>
+                        </>
+                      )}
                     </button>
-                  ))}
-                </div>
-
-                <div className="flex flex-col bg-[#F5F2EA] border-2 border-[#1A1A1A] p-3 sm:p-4 font-serif space-y-3">
-                  <div
-                    role="log"
-                    aria-live="polite"
-                    className="max-h-72 overflow-y-auto space-y-3 pr-1 scrollbar-thin"
-                  >
-                    {messages.map((msg) => (
-                      <div
-                        key={msg.id}
-                        className={`flex flex-col max-w-[92%] sm:max-w-[85%] ${
-                          msg.role === "user" ? "ml-auto items-end" : "mr-auto items-start"
-                        }`}
+                    {onAskAi && (
+                      <button
+                        type="button"
+                        onClick={() => handleAskInSentinelAi()}
+                        className="px-4 py-2 bg-amber-400 hover:bg-amber-300 text-[#1A1A1A] text-xs font-mono font-bold uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
                       >
-                        <div
-                          className={`p-3 text-xs leading-relaxed whitespace-pre-line border ${
-                            msg.role === "user"
-                              ? "bg-[#1A1A1A] text-[#FBF9F5] border-[#1A1A1A]"
-                              : "bg-[#FAF7F0] text-[#1A1A1A] border-[#1A1A1A]"
-                          }`}
-                        >
-                          {msg.content}
-                        </div>
-                        <span className="text-[10px] font-mono text-stone-600 mt-1 px-1">{msg.timestamp}</span>
-                      </div>
-                    ))}
-                    {aiResponding && (
-                      <div className="flex items-center space-x-2 text-stone-700 text-xs ml-1 font-mono animate-pulse">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1A1A1A]" aria-hidden="true" />
-                        <span>Researching bill context...</span>
-                      </div>
+                        <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Open in Sentinel AI</span>
+                      </button>
                     )}
-                    <div ref={messagesEndRef} />
                   </div>
-
-                  <form onSubmit={handleSendMessage} className="flex items-center space-x-2 pt-2 border-t border-stone-300">
-                    <label htmlFor="bill-chat-input" className="sr-only">
-                      Ask a question about {summary.billId || billId}
-                    </label>
-                    <input
-                      id="bill-chat-input"
-                      type="text"
-                      value={inputValue}
-                      onChange={(e) => setInputValue(e.target.value)}
-                      placeholder={`Ask a question about ${summary.billId || billId}...`}
-                      disabled={aiResponding}
-                      className="flex-1 bg-[#FAF7F0] border-2 border-[#1A1A1A] focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 px-3 sm:px-4 py-2 text-xs font-serif text-[#1A1A1A]"
-                    />
-                    <button
-                      type="submit"
-                      id="send-modal-chat"
-                      aria-label="Send bill question"
-                      disabled={aiResponding || !inputValue.trim()}
-                      className="px-3.5 py-2.5 bg-[#1A1A1A] hover:bg-stone-800 disabled:bg-stone-400 text-[#FBF9F5] text-xs font-mono font-bold uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
-                    >
-                      <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span className="hidden sm:inline">Ask</span>
-                    </button>
-                  </form>
                 </div>
               </section>
             </div>

@@ -8,6 +8,7 @@
   - Strictly owner-only PII isolation (`request.auth.uid == userId`). No list queries or cross-user reads.
   - `uid` must match `request.auth.uid` and `email` must match `request.auth.token.email`.
   - Strict key allowlist (`hasAll` + `hasOnly`) prevents shadow fields (`role`, `isAdmin`, etc.).
+  - Optional `followedLegislators` array is bounded to `size() <= 100` with non-empty string element validation (`<= 128` chars).
   - `createdAt` is immutable after creation; `updatedAt` must equal `request.time`.
   - Deletions are forbidden from client SDKs.
 
