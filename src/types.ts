@@ -160,6 +160,7 @@ export interface UserProfile {
   address?: string;
   state?: string;
   followedLegislators?: string[];
+  watchlist?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }

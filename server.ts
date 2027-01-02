@@ -133,6 +133,29 @@ function persistLastKnownGoodToDisk(): void {
   }
 }
 
+function isStaleSnapshot(data: any, dateHint?: string): boolean {
+  try {
+    const jsonStr = JSON.stringify(data);
+    if (
+      jsonStr.includes("2026-05-16") ||
+      jsonStr.includes("2026-06-12") ||
+      jsonStr.includes("2026-06-03") ||
+      jsonStr.includes("July 9, 2026")
+    ) {
+      return true;
+    }
+    if (dateHint) {
+      const parsed = Date.parse(dateHint);
+      if (!Number.isNaN(parsed) && Date.now() - parsed > 60 * 24 * 60 * 60 * 1000) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 function loadLastKnownGoodFromDisk(): void {
   try {
     if (!fs.existsSync(LAST_KNOWN_GOOD_CACHE_PATH)) return;
@@ -142,9 +165,7 @@ function loadLastKnownGoodFromDisk(): void {
       for (const key of ["dailyBrief", "keyIssues", "accomplishments", "sessions", "votes", "alerts"]) {
         const entry = parsed.intervalCache[key];
         if (entry && entry.data && (Array.isArray(entry.data) ? entry.data.length > 0 : Object.keys(entry.data).length > 0)) {
-          const jsonStr = JSON.stringify(entry.data);
-          const hasStaleSixMonthDates = jsonStr.includes("2026-05-16") || jsonStr.includes("2026-06-12") || jsonStr.includes("July 9, 2026");
-          if (!hasStaleSixMonthDates) {
+          if (!isStaleSnapshot(entry.data, entry.lastPulledAt || parsed.savedAt)) {
             intervalCache[key] = {
               source: entry.source === "cache" ? "last_pulled_api" : entry.source,
               data: entry.data,
@@ -185,9 +206,7 @@ async function getFirebaseBaselineServer(dataType: string): Promise<{ data: any[
       if (snap.exists) {
         const record = snap.data();
         if (record && Array.isArray(record.data) && record.data.length > 0) {
-          const jsonStr = JSON.stringify(record.data);
-          const hasStaleDates = jsonStr.includes("2026-05-16") || jsonStr.includes("2026-06-12");
-          if (!hasStaleDates) {
+          if (!isStaleSnapshot(record.data, record.updatedAt || record.backupDate)) {
             return {
               data: record.data,
               backupDate: record.backupDate || new Date().toISOString().split("T")[0],
@@ -1009,9 +1028,7 @@ app.post("/api/legislation/baseline/sync", async (req, res) => {
     if (!dataType || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, message: "Invalid sync payload" });
     }
-    const jsonStr = JSON.stringify(items);
-    const hasStaleDates = jsonStr.includes("2026-05-16") || jsonStr.includes("2026-06-12");
-    if (!hasStaleDates && ["accomplishments", "sessions", "votes", "alerts", "keyIssues"].includes(dataType)) {
+    if (!isStaleSnapshot(items) && ["accomplishments", "sessions", "votes", "alerts", "bills"].includes(dataType)) {
       await saveFirebaseBaselineServer(dataType, items, source || "client_firestore_sync");
     }
     res.json({ success: true });
@@ -1383,7 +1400,7 @@ ${legislators.slice(0, 35).map(l => `• ${l.name} (${l.party}-${l.state}, ${l.c
       const response = await ai.models.generateContent({
         model: GEMINI_FLASH_MODEL,
         contents: `
-          You are 'CapitolExpert AI', an extremely objective, polite, and fully unbiased senior Congressional policy and debate researcher.
+          You are 'Sentinel AI', an extremely objective, polite, and fully unbiased senior Congressional policy and debate researcher.
 
           You have full access to the Liberty & Prosperity Index (American Freedom Scorecard) dataset for all representatives and senators in the 119th Congress.
 
@@ -1433,7 +1450,7 @@ ${legislators.slice(0, 35).map(l => `• ${l.name} (${l.party}-${l.state}, ${l.c
       const response = await callAnthropicMessagesWithModelRetry(anthropic, {
         model: "claude-sonnet-4-6",
         max_tokens: 1024,
-        system: `You are 'CapitolExpert AI', an extremely objective, polite, and fully unbiased senior Congressional policy and debate researcher.
+        system: `You are 'Sentinel AI', an extremely objective, polite, and fully unbiased senior Congressional policy and debate researcher.
 
         ${repContextData}
 

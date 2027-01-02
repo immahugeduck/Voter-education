@@ -34,23 +34,32 @@ export interface BaselineStatus {
   source: string;
 }
 
-function containsStaleSixMonthDates(items: any): boolean {
+function isStaleBaselineSnapshot(items: any, timestampHint?: string): boolean {
   if (!items) return false;
   try {
     const raw = JSON.stringify(items);
-    return (
+    if (
       raw.includes("2026-05-16") ||
       raw.includes("2026-06-12") ||
       raw.includes("2026-06-03") ||
       raw.includes("July 9, 2026")
-    );
+    ) {
+      return true;
+    }
+    if (timestampHint) {
+      const parsed = Date.parse(timestampHint);
+      if (!Number.isNaN(parsed) && Date.now() - parsed > 60 * 24 * 60 * 60 * 1000) {
+        return true;
+      }
+    }
+    return false;
   } catch {
     return false;
   }
 }
 
 /**
- * Retrieves the most recently pulled API data from Firebase Firestore (public read) or localStorage.
+ * Retrieves the most recently pulled API data from Firebase Firestore (public get) or localStorage.
  * Automatically rejects outdated static fixtures.
  */
 export async function getFirebaseBaseline<T = any>(
@@ -63,15 +72,16 @@ export async function getFirebaseBaseline<T = any>(
     const metaRaw = localStorage.getItem(`baseline_${dataType}_meta`);
     if (saved) {
       const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed) && parsed.length > 0 && !containsStaleSixMonthDates(parsed)) {
+      if (metaRaw) {
+        const meta = JSON.parse(metaRaw);
+        localUpdatedAt = meta?.updatedAt || meta?.backupDate || "";
+      }
+      if (Array.isArray(parsed) && parsed.length > 0 && !isStaleBaselineSnapshot(parsed, localUpdatedAt)) {
         localData = parsed;
-        if (metaRaw) {
-          const meta = JSON.parse(metaRaw);
-          localUpdatedAt = meta?.updatedAt || "";
-        }
-      } else if (containsStaleSixMonthDates(parsed)) {
+      } else if (isStaleBaselineSnapshot(parsed, localUpdatedAt)) {
         localStorage.removeItem(`baseline_${dataType}`);
         localStorage.removeItem(`baseline_${dataType}_meta`);
+        localUpdatedAt = "";
       }
     }
   } catch {
@@ -85,7 +95,7 @@ export async function getFirebaseBaseline<T = any>(
       if (
         Array.isArray(record.data) &&
         record.data.length > 0 &&
-        !containsStaleSixMonthDates(record.data)
+        !isStaleBaselineSnapshot(record.data, record.updatedAt || record.backupDate)
       ) {
         if (localData && localUpdatedAt && record.updatedAt && localUpdatedAt > record.updatedAt) {
           return localData;
@@ -134,7 +144,7 @@ export async function saveFirebaseBaseline(
   items: any[],
   source: string = "client_sync"
 ): Promise<boolean> {
-  if (!items || items.length === 0 || containsStaleSixMonthDates(items)) return false;
+  if (!items || items.length === 0 || isStaleBaselineSnapshot(items)) return false;
 
   const todayStr = new Date().toISOString().split("T")[0];
   const nowIso = new Date().toISOString();
@@ -188,8 +198,8 @@ export async function saveFirebaseBaseline(
 }
 
 export function saveLastPulledLocalSnapshot(key: string, data: any): void {
-  if (!data || containsStaleSixMonthDates(data)) return;
   try {
+    if (!data || isStaleBaselineSnapshot(data)) return;
     localStorage.setItem(
       `last_pulled_${key}`,
       JSON.stringify({
@@ -207,7 +217,7 @@ export function getLastPulledLocalSnapshot<T = any>(key: string): T | null {
     const raw = localStorage.getItem(`last_pulled_${key}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && parsed.data && !containsStaleSixMonthDates(parsed.data)) {
+    if (parsed && parsed.data && !isStaleBaselineSnapshot(parsed.data, parsed.updatedAt)) {
       return parsed.data as T;
     }
     localStorage.removeItem(`last_pulled_${key}`);

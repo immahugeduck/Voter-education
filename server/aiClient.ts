@@ -618,7 +618,7 @@ Would you like to explore the policy arguments (pros and cons) surrounding this 
    - The Senate has the power of "advice and consent" to ratify treaties and confirm presidential appointments (judicial, cabinet, ambassadors), and conducts impeachment trials.`;
   }
 
-  return `Hello! I am CapitolExpert AI, operating in Congressional Research Mode. I am loaded with 119th Congress legislative records and representative scorecards.
+  return `Hello! I am Sentinel AI, operating in Congressional Research Mode. I am loaded with 119th Congress legislative records and representative scorecards.
 
 You can ask me questions such as:
 1. **"Which representative has the worst grade on the Liberty & Prosperity Index?"**

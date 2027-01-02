@@ -106,7 +106,7 @@ service cloud.firestore {
                        incoming().uid == existing().uid &&
                        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
                        incoming().updatedAt == request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'address', 'state', 'followedLegislators', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'address', 'state', 'followedLegislators', 'watchlist', 'updatedAt']);
       allow delete: if false;
     }
 

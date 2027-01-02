@@ -150,7 +150,11 @@ export default function Navigation({ activeTab, setActiveTab, isLive, onOpenDiag
           aria-label="Primary legislative sections"
           className="hidden lg:block pt-2 border-t border-stone-300"
         >
-          <div role="tablist" aria-label="Primary sections" className="flex items-center justify-between text-xs font-mono font-bold uppercase tracking-wider gap-1">
+          <div
+            role="tablist"
+            aria-label="Primary sections"
+            className="flex items-center justify-between overflow-x-auto scrollbar-none text-[11px] xl:text-xs font-mono font-bold uppercase tracking-wider gap-1"
+          >
             {tabs.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
@@ -162,7 +166,7 @@ export default function Navigation({ activeTab, setActiveTab, isLive, onOpenDiag
                   role="tab"
                   aria-selected={isActive}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center px-3 py-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+                  className={`flex items-center px-2.5 xl:px-3 py-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
                     isActive
                       ? "bg-[#1A1A1A] text-[#FBF9F5] shadow-xs"
                       : "text-stone-800 hover:bg-stone-200/80 hover:text-[#1A1A1A]"

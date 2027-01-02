@@ -12,13 +12,17 @@ import {
   ShieldCheck,
   ExternalLink,
   UserCheck,
-  Clock
+  Clock,
+  Copy,
+  Check,
+  FileText
 } from "lucide-react";
-import { Accomplishment, LegislatorScorecard, RollCallVote, UpcomingVoteAlert } from "../types";
+import { Accomplishment, AiInquiryContext, LegislatorScorecard, RollCallVote, UpcomingVoteAlert } from "../types";
 import { useAuth } from "../AuthContext";
-import { db } from "../firebase";
-import { collection, doc, setDoc, query, where, getDocs, serverTimestamp } from "firebase/firestore";
+import { db, handleFirestoreError, OperationType } from "../firebase";
+import { collection, doc, setDoc, query, where, limit, getDocs, serverTimestamp } from "firebase/firestore";
 import { getFirebaseBaseline } from "../services/firebaseBackupService";
+import { buildBillAiContext } from "../utils/aiContextBuilders";
 
 interface LiveBallotItem {
   id: string;
@@ -37,13 +41,19 @@ interface LiveBallotItem {
 
 interface CitizensConsensusProps {
   followedLegislators?: string[];
+  onSelectBill?: (billId: string) => void;
+  onAskAi?: (ctx: AiInquiryContext) => void;
 }
 
 function normalizeBillKey(id: string): string {
   return String(id || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
-export default function CitizensConsensus({ followedLegislators = [] }: CitizensConsensusProps) {
+export default function CitizensConsensus({
+  followedLegislators = [],
+  onSelectBill,
+  onAskAi,
+}: CitizensConsensusProps) {
   const { user, signInWithGoogle } = useAuth();
   const [ballotItems, setBallotItems] = useState<LiveBallotItem[]>([]);
   const [legislators, setLegislators] = useState<LegislatorScorecard[]>([]);
@@ -51,6 +61,7 @@ export default function CitizensConsensus({ followedLegislators = [] }: Citizens
   const [error, setError] = useState<string | null>(null);
   const [filterCategory, setFilterCategory] = useState<string>("All");
   const [feedSourceNote, setFeedSourceNote] = useState<string>("119th Congress Live Feeds");
+  const [copiedBillId, setCopiedBillId] = useState<string | null>(null);
 
   // User ballots & personal notes (local fallback + Firestore sync for signed-in users)
   const [userVotes, setUserVotes] = useState<Record<string, "yea" | "nay">>({});
@@ -105,7 +116,7 @@ export default function CitizensConsensus({ followedLegislators = [] }: Citizens
     const fetchFirebaseVotes = async () => {
       if (!user) return;
       try {
-        const q = query(collection(db, "votes"), where("userId", "==", user.uid));
+        const q = query(collection(db, "votes"), where("userId", "==", user.uid), limit(50));
         const querySnapshot = await getDocs(q);
         const cloudVotes: Record<string, "yea" | "nay"> = {};
         querySnapshot.forEach(docSnap => {
@@ -129,7 +140,11 @@ export default function CitizensConsensus({ followedLegislators = [] }: Citizens
           });
         }
       } catch (e) {
-        console.warn("Firebase votes load notice:", e);
+        try {
+          handleFirestoreError(e, OperationType.LIST, "votes");
+        } catch {
+          // Graceful localStorage fallback
+        }
       }
     };
     fetchFirebaseVotes();
@@ -308,9 +323,9 @@ export default function CitizensConsensus({ followedLegislators = [] }: Citizens
     if (user) {
       setSavingBillId(billId);
       setSyncNotice(null);
+      const safeBillId = billId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 60);
+      const voteId = `${user.uid}_${safeBillId}`.slice(0, 128);
       try {
-        const safeBillId = billId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 60);
-        const voteId = `${user.uid}_${safeBillId}`.slice(0, 128);
         await setDoc(
           doc(db, "votes", voteId),
           {
@@ -323,13 +338,33 @@ export default function CitizensConsensus({ followedLegislators = [] }: Citizens
         );
         setSyncNotice(`Ballot on ${billId} synced to your authenticated Firestore ledger.`);
       } catch (err: any) {
-        console.warn("Vote sync to Firebase notice:", err);
+        try {
+          handleFirestoreError(err, OperationType.WRITE, `votes/${voteId}`);
+        } catch {
+          // Local cache retained; display non-blocking notice
+        }
         setSyncNotice(`Saved locally. Cloud Firestore sync unavailable: ${err?.message || "check connection"}`);
       } finally {
         setSavingBillId(null);
       }
     } else {
       setSyncNotice(`Ballot on ${billId} saved locally in this browser. Sign in to persist to Firestore.`);
+    }
+  };
+
+  const handleCopyBallotItem = (bill: LiveBallotItem) => {
+    const ctx = buildBillAiContext({
+      id: bill.id,
+      title: bill.title,
+      status: bill.officialStatus,
+      summary: bill.summary,
+      category: bill.category,
+      impact: bill.impact,
+    });
+    if (ctx.copyText && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(ctx.copyText).catch(() => {});
+      setCopiedBillId(bill.id);
+      setTimeout(() => setCopiedBillId((prev) => (prev === bill.id ? null : prev)), 2000);
     }
   };
 
@@ -478,9 +513,9 @@ export default function CitizensConsensus({ followedLegislators = [] }: Citizens
             <span className="text-[10px] font-mono text-stone-600 font-bold uppercase tracking-wider">
               Your Recorded Ballots
             </span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-800" />
+            <CheckCircle2 className="h-4 w-4 text-emerald-800" aria-hidden="true" />
           </div>
-          <div className="text-2xl sm:text-3xl font-headline font-black text-[#1A1A1A]">
+          <div className="text-2xl sm:text-3xl font-headline font-black text-[#1A1A1A] tabular-nums">
             {ballotsCastOnActiveDocket}{" "}
             <span className="text-xs font-mono font-normal text-stone-600">/ {ballotItems.length} Active Bills</span>
           </div>
@@ -494,9 +529,9 @@ export default function CitizensConsensus({ followedLegislators = [] }: Citizens
             <span className="text-[10px] font-mono text-stone-600 font-bold uppercase tracking-wider">
               Verified Roll-Call Tallies
             </span>
-            <Landmark className="h-4 w-4 text-[#1A1A1A]" />
+            <Landmark className="h-4 w-4 text-[#1A1A1A]" aria-hidden="true" />
           </div>
-          <div className="text-2xl sm:text-3xl font-headline font-black text-[#1A1A1A]">
+          <div className="text-2xl sm:text-3xl font-headline font-black text-[#1A1A1A] tabular-nums">
             {rollCallCount}{" "}
             <span className="text-xs font-mono font-normal text-stone-600">Official Floor Counts</span>
           </div>
@@ -510,9 +545,9 @@ export default function CitizensConsensus({ followedLegislators = [] }: Citizens
             <span className="text-[10px] font-mono text-stone-600 font-bold uppercase tracking-wider">
               Your Floor Majority Match
             </span>
-            <Scale className="h-4 w-4 text-amber-800" />
+            <Scale className="h-4 w-4 text-amber-800" aria-hidden="true" />
           </div>
-          <div className="text-2xl sm:text-3xl font-headline font-black text-[#1A1A1A]">
+          <div className="text-2xl sm:text-3xl font-headline font-black text-[#1A1A1A] tabular-nums">
             {agreementMetrics.pct !== null ? `${agreementMetrics.pct}%` : "—"}
             <span className="text-xs font-mono font-normal text-stone-600 ml-1.5">
               {agreementMetrics.compared > 0
@@ -650,12 +685,22 @@ export default function CitizensConsensus({ followedLegislators = [] }: Citizens
                 className="bg-[#FAF7F0] border-2 border-[#1A1A1A] shadow-sm overflow-hidden"
               >
                 {/* Header Bar */}
-                <div className="p-4 sm:p-5 border-b border-[#1A1A1A] bg-[#F5F2EA] flex flex-col md:flex-row md:items-start justify-between gap-3">
-                  <div className="space-y-1.5 min-w-0">
+                <div className="p-4 sm:p-5 border-b border-[#1A1A1A] bg-[#F5F2EA] flex flex-col md:flex-row md:items-start justify-between gap-4">
+                  <div className="space-y-2 min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="px-2.5 py-0.5 text-xs font-mono font-black bg-[#1A1A1A] text-[#FBF9F5]">
-                        {bill.id}
-                      </span>
+                      {onSelectBill ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectBill(bill.id)}
+                          className="px-2.5 py-0.5 text-xs font-mono font-black bg-[#1A1A1A] text-[#FBF9F5] hover:bg-stone-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                        >
+                          {bill.id}
+                        </button>
+                      ) : (
+                        <span className="px-2.5 py-0.5 text-xs font-mono font-black bg-[#1A1A1A] text-[#FBF9F5]">
+                          {bill.id}
+                        </span>
+                      )}
                       <span className="text-[10px] font-mono font-bold text-stone-800 bg-[#FAF7F0] border border-stone-500 px-2 py-0.5 uppercase">
                         {bill.category}
                       </span>
@@ -664,17 +709,80 @@ export default function CitizensConsensus({ followedLegislators = [] }: Citizens
                       </span>
                     </div>
                     <h3 className="text-base sm:text-lg font-headline font-black text-[#1A1A1A] leading-snug">
-                      {bill.title}
+                      {onSelectBill ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectBill(bill.id)}
+                          className="text-left hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                        >
+                          {bill.title}
+                        </button>
+                      ) : (
+                        bill.title
+                      )}
                     </h3>
                     <p className="text-xs sm:text-sm font-serif text-stone-800 leading-relaxed">
                       {bill.summary}
                     </p>
                     {bill.impact && (
-                      <p className="text-xs font-serif text-stone-700 bg-[#FAF7F0] border-l-4 border-[#1A1A1A] px-3 py-1.5 mt-2">
-                        <strong className="font-mono uppercase text-[10px] tracking-wider mr-1.5">Impact:</strong>
+                      <p className="text-xs font-serif text-stone-700 bg-[#FAF7F0] border border-stone-400 px-3 py-1.5 mt-2">
+                        <strong className="font-mono uppercase text-[10px] tracking-wider mr-1.5 text-[#1A1A1A]">Impact:</strong>
                         {bill.impact}
                       </p>
                     )}
+
+                    {/* Action Toolbar: Inspect, Copy Brief, Ask AI */}
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {onSelectBill && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectBill(bill.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-mono font-bold uppercase tracking-wider border border-[#1A1A1A] bg-[#FBF9F5] text-[#1A1A1A] hover:bg-stone-200 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 whitespace-nowrap"
+                        >
+                          <FileText className="h-3 w-3" aria-hidden="true" />
+                          <span>Full Briefing</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleCopyBallotItem(bill)}
+                        aria-label={`Copy brief for ${bill.id}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-mono font-bold uppercase tracking-wider border border-stone-500 bg-[#FAF7F0] text-[#1A1A1A] hover:border-[#1A1A1A] hover:bg-stone-200 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 whitespace-nowrap"
+                      >
+                        {copiedBillId === bill.id ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-800" aria-hidden="true" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" aria-hidden="true" />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
+                      {onAskAi && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAskAi(
+                              buildBillAiContext({
+                                id: bill.id,
+                                title: bill.title,
+                                status: bill.officialStatus,
+                                summary: bill.summary,
+                                category: bill.category,
+                                impact: bill.impact,
+                              })
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-mono font-bold uppercase tracking-wider border border-[#1A1A1A] bg-[#1A1A1A] text-[#FBF9F5] hover:bg-stone-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 whitespace-nowrap"
+                        >
+                          <MessageSquare className="h-3 w-3" aria-hidden="true" />
+                          <span>Ask AI</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Official Status Box */}
@@ -687,7 +795,7 @@ export default function CitizensConsensus({ followedLegislators = [] }: Citizens
                     </div>
                     {bill.date && (
                       <div className="text-[10px] font-mono text-stone-600 flex items-center md:justify-end gap-1">
-                        <Clock className="h-3 w-3" /> {bill.date}
+                        <Clock className="h-3 w-3" aria-hidden="true" /> {bill.date}
                       </div>
                     )}
                     {bill.billUrl && (
@@ -698,7 +806,7 @@ export default function CitizensConsensus({ followedLegislators = [] }: Citizens
                         className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-amber-900 hover:underline pt-1"
                       >
                         <span>Congress.gov Record</span>
-                        <ExternalLink className="h-3 w-3" />
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
                       </a>
                     )}
                   </div>
@@ -798,7 +906,7 @@ export default function CitizensConsensus({ followedLegislators = [] }: Citizens
                             {floorNayPct >= 20 && `${rc.nays} NAY`}
                           </div>
                         </div>
-                        <div className="flex justify-between text-[10px] font-mono font-bold text-stone-800">
+                        <div className="flex justify-between text-[10px] font-mono font-bold text-stone-800 tabular-nums">
                           <span>YEA: {rc.yeas} ({floorYeaPct}%)</span>
                           <span>NAY: {rc.nays} ({floorNayPct}%)</span>
                         </div>

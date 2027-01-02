@@ -99,7 +99,7 @@ export default function ApiDiagnosticsModal({ onClose }: ApiDiagnosticsModalProp
     if (!data) return;
     const reportText = `The Citizens Sentinel System Diagnostic Report:
 ------------------------------------------------
-1. Gemini 3.8 Flash (Search Grounding & Main AI):
+1. Gemini 4 Hydrogen (Search Grounding & Main AI):
    Status: ${data.gemini.status.toUpperCase()}
    Details: ${data.gemini.message}
 
@@ -113,10 +113,12 @@ export default function ApiDiagnosticsModal({ onClose }: ApiDiagnosticsModalProp
 ------------------------------------------------
 Report generated at ${new Date().toLocaleString()}`;
 
-    navigator.clipboard.writeText(reportText).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(reportText).then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      }).catch(() => {});
+    }
   };
 
   return (
@@ -182,7 +184,7 @@ Report generated at ${new Date().toLocaleString()}`;
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="flex items-center space-x-2.5">
                         <span className="px-2 py-1 bg-[#1A1A1A] text-[#FBF9F5] font-mono text-[10px] font-bold">GEMINI</span>
-                        <h4 className="font-headline font-bold text-sm text-[#1A1A1A]">Gemini 3.8 Flash</h4>
+                        <h4 className="font-headline font-bold text-sm text-[#1A1A1A]">Gemini 4 Hydrogen</h4>
                       </div>
                       {getStatusBadge(data.gemini.status)}
                     </div>

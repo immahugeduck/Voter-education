@@ -11,7 +11,10 @@ import {
   Building2,
   Users,
   CheckCircle2,
+  MessageSquare,
 } from 'lucide-react';
+import { AiInquiryContext } from '../../types';
+import { buildLegislatorAiContext } from '../../utils/aiContextBuilders';
 import { useAuth } from '../../AuthContext';
 import {
   CivicRepsResponse,
@@ -33,6 +36,7 @@ interface StateMapPanelProps {
   toggleFollowLegislator: (id: string) => void;
   onInspectStateDelegation: (stateCode: string) => void;
   onInspectLegislator: (legislatorId: string) => void;
+  onAskAi?: (ctx: AiInquiryContext) => void;
 }
 
 export const StateMapPanel: React.FC<StateMapPanelProps> = ({
@@ -43,6 +47,7 @@ export const StateMapPanel: React.FC<StateMapPanelProps> = ({
   toggleFollowLegislator,
   onInspectStateDelegation,
   onInspectLegislator,
+  onAskAi,
 }) => {
   const { user, userProfile, updateLocation } = useAuth();
   const [addressQuery, setAddressQuery] = useState<string>('');
@@ -370,14 +375,14 @@ export const StateMapPanel: React.FC<StateMapPanelProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 pt-2 border-t border-stone-200">
+                      <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-stone-200">
                         {rosterId && (
                           <>
                             <button
                               type="button"
                               onClick={() => toggleFollowLegislator(rosterId)}
                               aria-pressed={isFollowed}
-                              className={`flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-mono uppercase tracking-wider border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A1A1A] ${
+                              className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-mono uppercase tracking-wider border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A1A1A] whitespace-nowrap ${
                                 isFollowed
                                   ? 'bg-[#1A1A1A] text-[#FBF9F5] border-[#1A1A1A]'
                                   : 'bg-[#FAF7F0] text-[#1A1A1A] border-stone-400 hover:border-[#1A1A1A]'
@@ -392,11 +397,26 @@ export const StateMapPanel: React.FC<StateMapPanelProps> = ({
                             <button
                               type="button"
                               onClick={() => onInspectLegislator(rosterId)}
-                              className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] font-mono uppercase tracking-wider border border-[#1A1A1A] bg-[#FBF9F5] text-[#1A1A1A] hover:bg-stone-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A1A1A]"
+                              className="inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-mono uppercase tracking-wider border border-[#1A1A1A] bg-[#FBF9F5] text-[#1A1A1A] hover:bg-stone-200 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A1A1A] whitespace-nowrap"
                             >
                               <span>Scorecard</span>
                               <ArrowRight className="w-3 h-3" aria-hidden="true" />
                             </button>
+                            {onAskAi && (() => {
+                              const matchedLeg = legislators.find((l) => l.id === rosterId);
+                              if (!matchedLeg) return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => onAskAi(buildLegislatorAiContext(matchedLeg))}
+                                  aria-label={`Ask AI about ${matchedLeg.name}`}
+                                  className="inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-mono uppercase tracking-wider border border-[#1A1A1A] bg-[#1A1A1A] text-[#FBF9F5] hover:bg-stone-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 whitespace-nowrap"
+                                >
+                                  <MessageSquare className="w-3 h-3" aria-hidden="true" />
+                                  <span>Ask AI</span>
+                                </button>
+                              );
+                            })()}
                           </>
                         )}
                       </div>
@@ -525,7 +545,7 @@ export const StateMapPanel: React.FC<StateMapPanelProps> = ({
           ) : (
             <>
               {/* Key Delegation Stats */}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3 tabular-nums">
                 <div className="bg-[#FBF9F5] border border-stone-400 p-3">
                   <p className="text-[10px] font-mono uppercase tracking-wider text-stone-600">
                     Chamber Split

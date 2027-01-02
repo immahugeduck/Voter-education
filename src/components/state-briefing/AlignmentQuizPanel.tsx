@@ -9,8 +9,13 @@ import {
   BarChart3,
   Scale,
   AlertCircle,
+  MessageSquare,
+  Copy,
+  Check,
+  FileText,
 } from 'lucide-react';
-import { Accomplishment, RollCallVote } from '../../types';
+import { Accomplishment, AiInquiryContext, RollCallVote } from '../../types';
+import { buildBillAiContext } from '../../utils/aiContextBuilders';
 import {
   LegislatorWithDistrict,
   STATE_NAMES,
@@ -27,6 +32,8 @@ interface AlignmentQuizPanelProps {
   selectedState: string;
   onSelectState: (stateCode: string) => void;
   onInspectStateDelegation: (stateCode: string) => void;
+  onSelectBill?: (billId: string) => void;
+  onAskAi?: (ctx: AiInquiryContext) => void;
 }
 
 interface LiveMeasurePrompt {
@@ -49,11 +56,14 @@ export const AlignmentQuizPanel: React.FC<AlignmentQuizPanelProps> = ({
   selectedState,
   onSelectState,
   onInspectStateDelegation,
+  onSelectBill,
+  onAskAi,
 }) => {
   const [stepIndex, setStepIndex] = useState<number>(0);
   const [answers, setAnswers] = useState<Record<string, UserStance>>({});
   const [showResults, setShowResults] = useState<boolean>(false);
   const [rankBy, setRankBy] = useState<'size' | 'attendance'>('size');
+  const [copiedBillId, setCopiedBillId] = useState<string | null>(null);
 
   const measures = useMemo<LiveMeasurePrompt[]>(() => {
     const seen = new Set<string>();
@@ -267,6 +277,69 @@ export const AlignmentQuizPanel: React.FC<AlignmentQuizPanelProps> = ({
               </h4>
 
               <p className="text-sm text-stone-800 leading-relaxed">{currentMeasure.description}</p>
+
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-stone-300">
+                {onSelectBill && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectBill(currentMeasure.billId)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-mono uppercase font-bold border border-[#1A1A1A] bg-[#FBF9F5] text-[#1A1A1A] hover:bg-stone-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                  >
+                    <FileText className="w-3 h-3" aria-hidden="true" />
+                    <span>Inspect Bill</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ctx = buildBillAiContext({
+                      id: currentMeasure.billId,
+                      title: currentMeasure.title,
+                      status: currentMeasure.tallyLabel,
+                      summary: currentMeasure.description,
+                      category: currentMeasure.chamber,
+                    });
+                    if (ctx.copyText && navigator.clipboard?.writeText) {
+                      navigator.clipboard.writeText(ctx.copyText).catch(() => {});
+                      setCopiedBillId(currentMeasure.billId);
+                      setTimeout(() => setCopiedBillId(null), 2000);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-mono uppercase font-bold border border-stone-500 bg-[#FBF9F5] text-[#1A1A1A] hover:border-[#1A1A1A] hover:bg-stone-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                >
+                  {copiedBillId === currentMeasure.billId ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-800" aria-hidden="true" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" aria-hidden="true" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+                {onAskAi && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAskAi(
+                        buildBillAiContext({
+                          id: currentMeasure.billId,
+                          title: currentMeasure.title,
+                          status: currentMeasure.tallyLabel,
+                          summary: currentMeasure.description,
+                          category: currentMeasure.chamber,
+                        })
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-mono uppercase font-bold border border-[#1A1A1A] bg-[#1A1A1A] text-[#FBF9F5] hover:bg-stone-800 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                  >
+                    <MessageSquare className="w-3 h-3" aria-hidden="true" />
+                    <span>Ask AI</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -326,10 +399,10 @@ export const AlignmentQuizPanel: React.FC<AlignmentQuizPanelProps> = ({
                 <p className="text-[11px] font-mono uppercase tracking-wider text-stone-600">
                   Agreement with 119th Congress Floor Majority
                 </p>
-                <p className="mt-1 text-3xl font-bold font-mono text-[#1A1A1A]">
+                <p className="mt-1 text-3xl font-bold font-mono text-[#1A1A1A] tabular-nums">
                   {floorAlignmentStats.percent !== null ? `${floorAlignmentStats.percent}%` : 'No Votes Cast'}
                 </p>
-                <p className="text-xs font-mono text-stone-700 mt-0.5">
+                <p className="text-xs font-mono text-stone-700 mt-0.5 tabular-nums">
                   Aligned on {floorAlignmentStats.aligned} of {floorAlignmentStats.comparable} answered floor measures
                 </p>
               </div>
@@ -352,13 +425,24 @@ export const AlignmentQuizPanel: React.FC<AlignmentQuizPanelProps> = ({
                   <div key={m.key} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-xs font-mono font-bold text-[#1A1A1A]">
-                        {m.billId} · <span className="font-normal text-stone-600">{m.tallyLabel}</span>
+                        {onSelectBill ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectBill(m.billId)}
+                            className="hover:underline cursor-pointer"
+                          >
+                            {m.billId}
+                          </button>
+                        ) : (
+                          m.billId
+                        )}{' '}
+                        · <span className="font-normal text-stone-600">{m.tallyLabel}</span>
                       </p>
                       <p className="text-sm font-semibold text-[#1A1A1A] leading-snug mt-0.5">
                         {m.title}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0 text-xs font-mono">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs font-mono">
                       <span className="px-2 py-0.5 border border-stone-400 bg-[#FBF9F5] uppercase">
                         You: {userStance}
                       </span>
@@ -372,6 +456,27 @@ export const AlignmentQuizPanel: React.FC<AlignmentQuizPanelProps> = ({
                         >
                           {aligned ? 'Matched' : 'Diverged'}
                         </span>
+                      )}
+                      {onAskAi && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAskAi(
+                              buildBillAiContext({
+                                id: m.billId,
+                                title: m.title,
+                                status: m.tallyLabel,
+                                summary: m.description,
+                                category: m.chamber,
+                              })
+                            )
+                          }
+                          aria-label={`Ask AI about ${m.billId}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 border border-[#1A1A1A] bg-[#FBF9F5] hover:bg-stone-200 uppercase font-bold cursor-pointer"
+                        >
+                          <MessageSquare className="w-3 h-3" aria-hidden="true" />
+                          <span>Ask AI</span>
+                        </button>
                       )}
                     </div>
                   </div>

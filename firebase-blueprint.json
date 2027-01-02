@@ -14,6 +14,10 @@
           "type": "array",
           "description": "Bounded list (max 100) of followed 119th Congress legislator bioguide IDs"
         },
+        "watchlist": {
+          "type": "array",
+          "description": "Bounded list (max 100) of bookmarked 119th Congress bill IDs"
+        },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

@@ -8,7 +8,7 @@
   - Strictly owner-only PII isolation (`request.auth.uid == userId`). No list queries or cross-user reads.
   - `uid` must match `request.auth.uid` and `email` must match `request.auth.token.email`.
   - Strict key allowlist (`hasAll` + `hasOnly`) prevents shadow fields (`role`, `isAdmin`, etc.).
-  - Optional `followedLegislators` array is bounded to `size() <= 100` with non-empty string element validation (`<= 128` chars).
+  - Optional `followedLegislators` and `watchlist` arrays are bounded to `size() <= 100` with non-empty string element validation (`<= 128` chars).
   - `createdAt` is immutable after creation; `updatedAt` must equal `request.time`.
   - Deletions are forbidden from client SDKs.
 
@@ -20,13 +20,13 @@
   - Deletions are forbidden from client SDKs.
 
 - **Baseline Data (`/baseline_data/{dataType}`)**:
-  - Public read access (`allow read: if true;`) so signed-out visitors can load public 119th Congress baseline snapshots.
+  - Public single-document `get` (`isValidId(dataType)`) so signed-out visitors can load known public 119th Congress baseline snapshots; collection `list` queries require `isSignedIn()`.
   - Writes (`create`, `update`) are restricted to verified signed-in users (`isSignedIn()`), requiring `isValidId(dataType)`, `incoming().dataType == dataType`, strict field allowlists, and bounded `data` arrays (`<= 50` maps).
   - Signed-out clients fall back gracefully to browser `localStorage` and server disk cache without attempting Firestore writes.
   - Deletions are strictly prohibited.
 
 - **Daily Backups (`/daily_backups/{backupId}`)**:
-  - Public read access (`allow read: if true;`) to view daily snapshot metadata.
+  - Public single-document `get` (`isValidId(backupId)`) to inspect known daily snapshot metadata; collection `list` queries require `isSignedIn()`.
   - Writes (`create`, `update`) are restricted to verified signed-in users (`isSignedIn()`), requiring `isValidId(backupId)`, strict schema validation (`isValidDailyBackup`), bounded counts and string lengths, and immutable `backupId` on update (unless `isAdmin()`).
   - Deletions are strictly prohibited.
 

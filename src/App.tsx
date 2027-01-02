@@ -22,9 +22,11 @@ import { useAuth } from "./AuthContext";
 
 const FOLLOWED_STORAGE_KEY = "capitol_followed_legislators";
 
-function readLocalFollowed(): string[] {
+const WATCHLIST_STORAGE_KEY = "capitol_watchlist";
+
+function readLocalBoundedList(key: string): string[] {
   try {
-    const saved = localStorage.getItem(FOLLOWED_STORAGE_KEY);
+    const saved = localStorage.getItem(key);
     if (!saved) return [];
     const parsed = JSON.parse(saved);
     return Array.isArray(parsed)
@@ -36,7 +38,13 @@ function readLocalFollowed(): string[] {
 }
 
 export default function App() {
-  const { user, userProfile, updateFollowedLegislators } = useAuth();
+  const {
+    user,
+    userProfile,
+    updateFollowedLegislators,
+    updateWatchlist,
+    updateLocation,
+  } = useAuth();
 
   const [activeTab, setActiveTab] = useState<string>("dashboard");
   const [selectedBillId, setSelectedBillId] = useState<string | null>(null);
@@ -46,9 +54,11 @@ export default function App() {
   const [accomplishments, setAccomplishments] = useState<Accomplishment[]>([]);
   const [sessions, setSessions] = useState<LegislativeSession[]>([]);
   const [votes, setVotes] = useState<RollCallVote[]>([]);
-  const [watchlist, setWatchlist] = useState<string[]>([]);
+  const [watchlist, setWatchlist] = useState<string[]>(() =>
+    readLocalBoundedList(WATCHLIST_STORAGE_KEY)
+  );
   const [followedLegislators, setFollowedLegislators] = useState<string[]>(() =>
-    readLocalFollowed()
+    readLocalBoundedList(FOLLOWED_STORAGE_KEY)
   );
 
   // Status & Diagnostics
@@ -65,11 +75,15 @@ export default function App() {
   const syncedUidRef = useRef<string | null>(null);
 
   const handleStateChange = (stateCode: string) => {
-    setSelectedLocalState(stateCode);
+    const normalized = stateCode.toUpperCase().slice(0, 10);
+    setSelectedLocalState(normalized);
     try {
-      localStorage.setItem("capitol_user_local_state", stateCode);
+      localStorage.setItem("capitol_user_local_state", normalized);
     } catch {
       // Ignore storage errors
+    }
+    if (user) {
+      updateLocation(normalized, userProfile?.address || "");
     }
   };
 
@@ -81,7 +95,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
-  // Sync followedLegislators with Firestore when signed in, falling back to localStorage when signed out
+  // Sync followedLegislators, watchlist, and state preference with Firestore when signed in
   useEffect(() => {
     if (!user) {
       syncedUidRef.current = null;
@@ -91,29 +105,62 @@ export default function App() {
     if (syncedUidRef.current === user.uid) return;
 
     syncedUidRef.current = user.uid;
-    const cloudList = Array.isArray(userProfile.followedLegislators)
+
+    // 1. Followed Legislators
+    const cloudFollows = Array.isArray(userProfile.followedLegislators)
       ? userProfile.followedLegislators.filter((id) => typeof id === "string" && id.trim().length > 0)
       : [];
-    const localList = readLocalFollowed();
+    const localFollows = readLocalBoundedList(FOLLOWED_STORAGE_KEY);
 
-    if (cloudList.length > 0) {
-      // Merge any locally drafted lawmakers not yet in Firestore, bounded to 100
-      const merged = Array.from(new Set([...cloudList, ...localList])).slice(0, 100);
+    if (cloudFollows.length > 0) {
+      const merged = Array.from(new Set([...cloudFollows, ...localFollows])).slice(0, 100);
       setFollowedLegislators(merged);
       try {
         localStorage.setItem(FOLLOWED_STORAGE_KEY, JSON.stringify(merged));
       } catch {
         // Ignore storage errors
       }
-      if (merged.length !== cloudList.length) {
+      if (merged.length !== cloudFollows.length) {
         updateFollowedLegislators(merged);
       }
-    } else if (localList.length > 0) {
-      // Seed cloud profile from local browser follows on first sign-in
-      setFollowedLegislators(localList);
-      updateFollowedLegislators(localList);
+    } else if (localFollows.length > 0) {
+      setFollowedLegislators(localFollows);
+      updateFollowedLegislators(localFollows);
     }
-  }, [user, userProfile, updateFollowedLegislators]);
+
+    // 2. Watchlist
+    const cloudWatchlist = Array.isArray(userProfile.watchlist)
+      ? userProfile.watchlist.filter((id) => typeof id === "string" && id.trim().length > 0)
+      : [];
+    const localWatchlist = readLocalBoundedList(WATCHLIST_STORAGE_KEY);
+
+    if (cloudWatchlist.length > 0) {
+      const mergedWatch = Array.from(new Set([...cloudWatchlist, ...localWatchlist])).slice(0, 100);
+      setWatchlist(mergedWatch);
+      try {
+        localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(mergedWatch));
+      } catch {
+        // Ignore storage errors
+      }
+      if (mergedWatch.length !== cloudWatchlist.length) {
+        updateWatchlist(mergedWatch);
+      }
+    } else if (localWatchlist.length > 0) {
+      setWatchlist(localWatchlist);
+      updateWatchlist(localWatchlist);
+    }
+
+    // 3. Preferred State
+    if (userProfile.state && userProfile.state.trim().length === 2) {
+      const cloudState = userProfile.state.trim().toUpperCase();
+      setSelectedLocalState(cloudState);
+      try {
+        localStorage.setItem("capitol_user_local_state", cloudState);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }, [user, userProfile, updateFollowedLegislators, updateWatchlist]);
 
   // Refresh status triggers
   const [loadingAccomplishments, setLoadingAccomplishments] = useState(false);
@@ -122,12 +169,6 @@ export default function App() {
 
   // Initialize data on load
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("capitol_watchlist");
-      if (saved) setWatchlist(JSON.parse(saved));
-    } catch {
-      // Ignore parse errors
-    }
 
     const hasStoredState = (() => {
       try {
@@ -167,14 +208,19 @@ export default function App() {
     loadVotes();
   }, []);
 
-  // Save watchlist on change
+  // Save watchlist on change (syncs to Firestore when signed in)
   const toggleWatchlist = (id: string) => {
     setWatchlist((prev) => {
-      const updated = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+      const updated = prev.includes(id)
+        ? prev.filter((item) => item !== id)
+        : Array.from(new Set([...prev, id])).slice(0, 100);
       try {
-        localStorage.setItem("capitol_watchlist", JSON.stringify(updated));
+        localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(updated));
       } catch {
         // Ignore storage errors
+      }
+      if (user) {
+        updateWatchlist(updated);
       }
       return updated;
     });
@@ -350,10 +396,17 @@ export default function App() {
             selectedLocalState={selectedLocalState}
             onStateChange={handleStateChange}
             onAskAi={handleAskAi}
+            onSelectBill={setSelectedBillId}
           />
         );
       case "consensus":
-        return <CitizensConsensus followedLegislators={followedLegislators} />;
+        return (
+          <CitizensConsensus
+            followedLegislators={followedLegislators}
+            onSelectBill={setSelectedBillId}
+            onAskAi={handleAskAi}
+          />
+        );
       case "alerts":
       case "sessions":
       case "votes":

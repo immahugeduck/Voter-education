@@ -25,6 +25,7 @@ interface StateBriefingProps {
   selectedLocalState: string;
   onStateChange: (stateCode: string) => void;
   onAskAi?: (ctx: AiInquiryContext) => void;
+  onSelectBill?: (billId: string) => void;
 }
 
 type BriefingTab = 'map' | 'scorecards' | 'matchmaker';
@@ -35,6 +36,7 @@ export const StateBriefing: React.FC<StateBriefingProps> = ({
   selectedLocalState,
   onStateChange,
   onAskAi,
+  onSelectBill,
 }) => {
   const [activeTab, setActiveTab] = useState<BriefingTab>('map');
   const [legislators, setLegislators] = useState<LegislatorWithDistrict[]>([]);
@@ -290,6 +292,7 @@ export const StateBriefing: React.FC<StateBriefingProps> = ({
                 toggleFollowLegislator={toggleFollowLegislator}
                 onInspectStateDelegation={handleInspectStateDelegation}
                 onInspectLegislator={handleInspectLegislator}
+                onAskAi={onAskAi}
               />
             </div>
           )}
@@ -318,6 +321,8 @@ export const StateBriefing: React.FC<StateBriefingProps> = ({
                 selectedState={normalizedState}
                 onSelectState={onStateChange}
                 onInspectStateDelegation={handleInspectStateDelegation}
+                onSelectBill={onSelectBill}
+                onAskAi={onAskAi}
               />
             </div>
           )}
